@@ -115,30 +115,18 @@ jobs:
           try {
             Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
             Write-Host "Wallpaper berhasil diunduh."
-          } catch {
-            Write-Host "[WARNING] Gagal download wallpaper: $($_.Exception.Message). Lanjut tanpa wallpaper."
-            $wallpaperPath = $null
-          }
-
-          if ($wallpaperPath) {
+            
+            # Set untuk runneradmin
             $regPath = "HKCU:\Control Panel\Desktop"
             Set-ItemProperty -Path $regPath -Name Wallpaper -Value $wallpaperPath
             Set-ItemProperty -Path $regPath -Name WallpaperStyle -Value "10"
             Set-ItemProperty -Path $regPath -Name TileWallpaper -Value "0"
             
-            Add-Type -TypeDefinition @"
-              using System;
-              using System.Runtime.InteropServices;
-              public class Wallpaper {
-                [DllImport("user32.dll", CharSet = CharSet.Auto)]
-                public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
-              }
-"@
-            [Wallpaper]::SystemParametersInfo(20, 0, $wallpaperPath, 3)
-          }
+            # Refresh wallpaper tanpa perlu C#
+            Start-Process "RUNDLL32.EXE" -ArgumentList "user32.dll,UpdatePerUserSystemParameters" -NoNewWindow -Wait
 
-          if ($wallpaperPath -and $env:USER -ne "runneradmin") {
-            try {
+            # Set untuk user gunzxyz1233
+            if ($env:USER -ne "runneradmin") {
               $sid = (Get-LocalUser -Name $env:USER).SID.Value
               $userHive = "Registry::HKEY_USERS\$sid\Control Panel\Desktop"
               if (Test-Path "Registry::HKEY_USERS\$sid") {
@@ -147,7 +135,9 @@ jobs:
                 Set-ItemProperty -Path $userHive -Name WallpaperStyle -Value "10"
                 Set-ItemProperty -Path $userHive -Name TileWallpaper -Value "0"
               }
-            } catch {}
+            }
+          } catch {
+            Write-Host "[WARNING] Gagal download/set wallpaper: $($_.Exception.Message)"
           }
 
           Write-Host "[4/6] Ngrok setup..."
@@ -167,8 +157,8 @@ jobs:
           Write-Host "==============================="
 
           Write-Host "[6/6] Auto-restart scheduler..."
-          $TotalSec = $env:TIMEOUT_MIN * 60
-          $RestartAt = $TotalSec - ($env:RESTART_BEFORE_MIN * 60)
+          $TotalSec = [int]$env:TIMEOUT_MIN * 60
+          $RestartAt = $TotalSec - ([int]$env:RESTART_BEFORE_MIN * 60)
 
           $restartScript = {
             param($At, $Token, $Repo, $Ref, $OS)
