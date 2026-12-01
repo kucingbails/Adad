@@ -92,6 +92,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_REF: ${{ github.ref_name }}
           OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
           Write-Host "[1/6] Konfigurasi user..."
           $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
@@ -111,7 +112,6 @@ jobs:
           Write-Host "[3/6] Download & Set Wallpaper..."
           $wallpaperPath = "C:\Windows\Web\Wallpaper\rdp-custom.jpg"
           
-          # Download gambar dari catbox
           try {
             Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
             Write-Host "Wallpaper berhasil diunduh."
@@ -120,14 +120,12 @@ jobs:
             $wallpaperPath = $null
           }
 
-          # Set wallpaper untuk user runneradmin
           if ($wallpaperPath) {
             $regPath = "HKCU:\Control Panel\Desktop"
             Set-ItemProperty -Path $regPath -Name Wallpaper -Value $wallpaperPath
-            Set-ItemProperty -Path $regPath -Name WallpaperStyle -Value "10"  # 10 = Fill
+            Set-ItemProperty -Path $regPath -Name WallpaperStyle -Value "10"
             Set-ItemProperty -Path $regPath -Name TileWallpaper -Value "0"
             
-            # Load registry agar langsung aktif
             Add-Type -TypeDefinition @"
               using System;
               using System.Runtime.InteropServices;
@@ -139,7 +137,6 @@ jobs:
             [Wallpaper]::SystemParametersInfo(20, 0, $wallpaperPath, 3)
           }
 
-          # Set wallpaper untuk user gunzxyz1233 (via registry hive-nya)
           if ($wallpaperPath -and $env:USER -ne "runneradmin") {
             try {
               $sid = (Get-LocalUser -Name $env:USER).SID.Value
@@ -149,23 +146,14 @@ jobs:
                 Set-ItemProperty -Path $userHive -Name Wallpaper -Value $wallpaperPath
                 Set-ItemProperty -Path $userHive -Name WallpaperStyle -Value "10"
                 Set-ItemProperty -Path $userHive -Name TileWallpaper -Value "0"
-                Write-Host "Wallpaper untuk user $env:USER di-set."
-              } else {
-                # Kalau hive belum ada (user belum pernah login), copy ke folder default
-                $userProfile = "C:\Users\$env:USER"
-                if (Test-Path $userProfile) {
-                  Copy-Item $wallpaperPath "$userProfile\wallpaper.jpg" -Force
-                }
               }
-            } catch {
-              Write-Host "[WARNING] Gagal set wallpaper user $env:USER : $($_.Exception.Message)"
-            }
+            } catch {}
           }
 
           Write-Host "[4/6] Ngrok setup..."
           Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
           Expand-Archive "ngrok.zip" -DestinationPath "." -Force
-          .\ngrok.exe config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+          .\ngrok.exe config add-authtoken $env:NGROK_AUTH_TOKEN
 
           Write-Host "[5/6] Start ngrok tunnel..."
           Start-Process -FilePath ".\ngrok.exe" -ArgumentList "tcp 3389 --log=stdout" -RedirectStandardOutput "ngrok.log" -NoNewWindow
@@ -175,7 +163,6 @@ jobs:
           Write-Host " RDP READY (Ngrok)"
           Write-Host " User     : $env:USER"
           Write-Host " Password : $env:PASS"
-          Write-Host " Wallpaper: $wallpaperPath"
           Write-Host " Cek alamat TCP di dashboard.ngrok.com"
           Write-Host "==============================="
 
@@ -186,7 +173,6 @@ jobs:
           $restartScript = {
             param($At, $Token, $Repo, $Ref, $OS)
             Start-Sleep -Seconds $At
-            Write-Host ">>> Memicu workflow restart..."
             $headers = @{
               Authorization = "Bearer $Token"
               Accept        = "application/vnd.github+json"
@@ -196,20 +182,13 @@ jobs:
               ref    = $Ref
               inputs = @{ osChoice = $OS; isRestart = "true" }
             } | ConvertTo-Json
-
             try {
               Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/actions/workflows/$(Split-Path $env:GITHUB_WORKFLOW_REF -Leaf)/dispatches" `
                 -Method Post -Headers $headers -Body $body -ContentType "application/json"
-              Write-Host ">>> Restart berhasil."
-            } catch {
-              Write-Host ">>> Gagal restart: $($_.Exception.Message)"
-            }
+            } catch {}
           }
-
           Start-Job -ScriptBlock $restartScript -ArgumentList $RestartAt, $env:GH_TOKEN, $env:GH_REPO, $env:GH_REF, $env:OS_CHOICE_VAL | Out-Null
           Start-Sleep -Seconds $TotalSec
-        env:
-          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
 
       # ============================================================
       # LINUX RDP (Ngrok)
@@ -223,6 +202,7 @@ jobs:
           GH_REF: ${{ github.ref_name }}
           OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
           WORKFLOW_FILE: ${{ github.workflow_ref }}
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           echo "[1/6] User setup..."
@@ -244,7 +224,7 @@ jobs:
           curl -sSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o ngrok.zip
           sudo unzip -o ngrok.zip -d /usr/local/bin/ >/dev/null
           sudo chmod +x /usr/local/bin/ngrok
-          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+          ngrok config add-authtoken $NGROK_AUTH_TOKEN
 
           echo "[4/6] Start tunnel..."
           ngrok tcp 3389 --log=stdout > /tmp/ngrok.log 2>&1 &
@@ -275,8 +255,6 @@ jobs:
 
           echo "[6/6] Running..."
           sleep "$TotalSec"
-        env:
-          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
 
       # ============================================================
       # MACOS VNC (Ngrok)
@@ -290,6 +268,7 @@ jobs:
           GH_REF: ${{ github.ref_name }}
           OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
           WORKFLOW_FILE: ${{ github.workflow_ref }}
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           echo "[1/4] Aktivasi VNC..."
@@ -300,7 +279,7 @@ jobs:
 
           echo "[2/4] Ngrok setup..."
           if ! command -v ngrok &>/dev/null; then brew install ngrok/ngrok/ngrok >/dev/null 2>&1 || true; fi
-          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+          ngrok config add-authtoken $NGROK_AUTH_TOKEN
 
           echo "[3/4] Start tunnel..."
           ngrok tcp 5900 --log=stdout > /tmp/ngrok.log 2>&1 &
@@ -327,8 +306,6 @@ jobs:
               -d "{\"ref\":\"$GH_REF\",\"inputs\":{\"osChoice\":\"$OS_CHOICE_VAL\",\"isRestart\":\"true\"}}"
           ) &
           sleep "$TotalSec"
-        env:
-          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
 
       - name: Ringkasan
         if: always()
