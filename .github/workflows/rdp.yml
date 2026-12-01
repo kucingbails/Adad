@@ -1,4 +1,4 @@
-name: RDP Windows via Tailscale Funnel (Auto Restart)
+name: RDP Windows via Tailscale (Full)
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
           - windows-latest
           - windows-2022
       isRestart:
-        description: 'Flag internal (jangan diubah)'
+        description: 'Flag internal'
         required: false
         type: boolean
         default: false
@@ -22,11 +22,10 @@ env:
   TIMEOUT_MIN: '355'           
   RESTART_BEFORE_MIN: '10'     
   USER: 'gunzxyz1233'
-  # PASSWORD UDAH DIKUATIN
   PASS: 'Gunz!XyZ#2025' 
   WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
-  # AUTH KEY TAILSCALE KAMU YANG BARU
-  TS_AUTHKEY: 'tskey-auth-kc2Xn2AK3611CNTRL-7qRZYcGhryVKdWuV6i6myVczy5MXq4Lpf'
+  # AUTH KEY TAILSCALE KAMU
+  TS_AUTHKEY: 'tskey-auth-k6FxfGAygk11CNTRL-fPxJpQBTmM2ou9rLt4KkM26dJGV4Y6Cv'
 
 jobs:
   resolve:
@@ -80,18 +79,23 @@ jobs:
           $wallpaperPath = "C:\Windows\Web\Wallpaper\rdp-custom.jpg"
           $downloadSuccess = $false
           
+          # Trik Anti Gagal: Coba pakai curl dulu
           try {
             curl.exe -sL $env:WALLPAPER_URL -o $wallpaperPath
             if ((Test-Path $wallpaperPath) -and ((Get-Item $wallpaperPath).Length -gt 1000)) {
               $downloadSuccess = $true
             }
           } catch {}
+          
+          # Kalau gagal, coba PowerShell
           if (-not $downloadSuccess) {
             try {
               Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
               $downloadSuccess = $true
             } catch {}
           }
+          
+          # Kalau tetap gagal, pakai bawaan Windows
           if (-not $downloadSuccess) {
             $wallpaperPath = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
           }
@@ -114,26 +118,35 @@ jobs:
             }
           } catch {}
 
-          Write-Host "[4/6] Install & Setup Tailscale Funnel..."
+          Write-Host "[4/6] Install Tailscale..."
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "$env:TEMP\tailscale.exe"
           Start-Process -FilePath "$env:TEMP\tailscale.exe" -ArgumentList "/quiet" -Wait
 
-          # Pakai hostname statis
+          Write-Host "[5/6] Login & Buka Funnel..."
           $HostName = "rdp-windows-gunz"
           
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey $env:TS_AUTHKEY --hostname $HostName --accept-routes
-          & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg 3389
-
-          Write-Host "[5/6] Ambil Domain Funnel..."
-          $domain = & "C:\Program Files\Tailscale\tailscale.exe" status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
-          $domain = $domain.TrimEnd('.')
-
-          Write-Host "==============================="
-          Write-Host " RDP READY (Tailscale Funnel)"
-          Write-Host " User     : $env:USER"
-          Write-Host " Password : $env:PASS"
-          Write-Host " Host     : $domain:3389"
-          Write-Host "==============================="
+          
+          $funnelOutput = & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg 3389 2>&1
+          
+          if ($funnelOutput -match "Funnel is not enabled") {
+            Write-Host "======================================================="
+            Write-Host " [ERROR] FITUR FUNNEL BELUM DIAKTIFKAN!"
+            Write-Host " Buka link ini di browser, lalu klik Enable:"
+            Write-Host " https://login.tailscale.com/f/funnel"
+            Write-Host "======================================================="
+            exit 1
+          } else {
+            $domain = & "C:\Program Files\Tailscale\tailscale.exe" status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
+            $domain = $domain.TrimEnd('.')
+            
+            Write-Host "==============================="
+            Write-Host " RDP SIAP!"
+            Write-Host " Host     : $domain:3389"
+            Write-Host " User     : $env:USER"
+            Write-Host " Password : $env:PASS"
+            Write-Host "==============================="
+          }
 
           Write-Host "[6/6] Auto-restart scheduler..."
           $TotalSec = [int]$env:TIMEOUT_MIN * 60
