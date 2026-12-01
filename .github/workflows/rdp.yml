@@ -1,0 +1,340 @@
+name: RDP Windows 2025 via Ngrok (Auto Restart + Wallpaper)
+
+on:
+  workflow_dispatch:
+    inputs:
+      osChoice:
+        description: 'Pilih Versi OS Environment'
+        required: true
+        type: choice
+        default: 'windows-2025'
+        options:
+          - windows-2025
+          - windows-latest
+          - windows-2022
+          - ubuntu-latest
+          - ubuntu-24.04
+          - ubuntu-22.04
+          - macos-15
+          - macos-15-intel
+          - macos-latest
+      isRestart:
+        description: 'Flag internal (jangan diubah)'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  TIMEOUT_MIN: '355'           
+  RESTART_BEFORE_MIN: '10'     
+  USER: 'gunzxyz1233'
+  PASS: 'gunzxyz1233'
+  WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      runner: ${{ steps.map.outputs.runner }}
+      os_type: ${{ steps.map.outputs.os_type }}
+      family: ${{ steps.map.outputs.family }}
+    steps:
+      - name: Map OS choice -> runner + family
+        id: map
+        shell: bash
+        env:
+          OS_CHOICE: ${{ github.event.inputs.osChoice || 'windows-2025' }}
+        run: |
+          set -euo pipefail
+          case "$OS_CHOICE" in
+            windows-2025|windows-latest|windows-2022)
+              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              echo "family=windows"     >> "$GITHUB_OUTPUT"
+              echo "os_type=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              ;;
+            ubuntu-latest|ubuntu-24.04|ubuntu-22.04)
+              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              echo "family=linux"       >> "$GITHUB_OUTPUT"
+              echo "os_type=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              ;;
+            macos-15|macos-15-intel|macos-latest)
+              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              echo "family=macos"       >> "$GITHUB_OUTPUT"
+              echo "os_type=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::OS tidak dikenal: $OS_CHOICE"; exit 1 ;;
+          esac
+
+  deploy-workspace:
+    needs: resolve
+    runs-on: ${{ needs.resolve.outputs.runner }}
+    timeout-minutes: 360
+    env:
+      OS_TYPE: ${{ needs.resolve.outputs.os_type }}
+      FAMILY: ${{ needs.resolve.outputs.family }}
+    steps:
+      - name: Info Awal
+        shell: bash
+        run: |
+          echo "Runner    : ${{ needs.resolve.outputs.runner }}"
+          echo "User RDP  : $USER"
+          echo "Timeout   : $TIMEOUT_MIN menit"
+
+      # ============================================================
+      # WINDOWS RDP (Ngrok + Wallpaper)
+      # ============================================================
+      - name: Setup RDP (Windows)
+        if: ${{ needs.resolve.outputs.family == 'windows' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref_name }}
+          OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
+        run: |
+          Write-Host "[1/6] Konfigurasi user..."
+          $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
+          try {
+            New-LocalUser -Name $env:USER -Password $securePass -PasswordNeverExpires -ErrorAction Stop
+            Add-LocalGroupMember -Group "Administrators" -Member $env:USER -ErrorAction SilentlyContinue
+            Add-LocalGroupMember -Group "Remote Desktop Users" -Member $env:USER -ErrorAction SilentlyContinue
+          } catch {
+            Set-LocalUser -Name $env:USER -Password $securePass
+          }
+          Set-LocalUser -Name "runneradmin" -Password $securePass -ErrorAction SilentlyContinue
+
+          Write-Host "[2/6] Aktifkan RDP..."
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+          Write-Host "[3/6] Download & Set Wallpaper..."
+          $wallpaperPath = "C:\Windows\Web\Wallpaper\rdp-custom.jpg"
+          
+          # Download gambar dari catbox
+          try {
+            Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
+            Write-Host "Wallpaper berhasil diunduh."
+          } catch {
+            Write-Host "[WARNING] Gagal download wallpaper: $($_.Exception.Message). Lanjut tanpa wallpaper."
+            $wallpaperPath = $null
+          }
+
+          # Set wallpaper untuk user runneradmin
+          if ($wallpaperPath) {
+            $regPath = "HKCU:\Control Panel\Desktop"
+            Set-ItemProperty -Path $regPath -Name Wallpaper -Value $wallpaperPath
+            Set-ItemProperty -Path $regPath -Name WallpaperStyle -Value "10"  # 10 = Fill
+            Set-ItemProperty -Path $regPath -Name TileWallpaper -Value "0"
+            
+            # Load registry agar langsung aktif
+            Add-Type -TypeDefinition @"
+              using System;
+              using System.Runtime.InteropServices;
+              public class Wallpaper {
+                [DllImport("user32.dll", CharSet = CharSet.Auto)]
+                public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+              }
+"@
+            [Wallpaper]::SystemParametersInfo(20, 0, $wallpaperPath, 3)
+          }
+
+          # Set wallpaper untuk user gunzxyz1233 (via registry hive-nya)
+          if ($wallpaperPath -and $env:USER -ne "runneradmin") {
+            try {
+              $sid = (Get-LocalUser -Name $env:USER).SID.Value
+              $userHive = "Registry::HKEY_USERS\$sid\Control Panel\Desktop"
+              if (Test-Path "Registry::HKEY_USERS\$sid") {
+                New-Item -Path $userHive -Force -ErrorAction SilentlyContinue | Out-Null
+                Set-ItemProperty -Path $userHive -Name Wallpaper -Value $wallpaperPath
+                Set-ItemProperty -Path $userHive -Name WallpaperStyle -Value "10"
+                Set-ItemProperty -Path $userHive -Name TileWallpaper -Value "0"
+                Write-Host "Wallpaper untuk user $env:USER di-set."
+              } else {
+                # Kalau hive belum ada (user belum pernah login), copy ke folder default
+                $userProfile = "C:\Users\$env:USER"
+                if (Test-Path $userProfile) {
+                  Copy-Item $wallpaperPath "$userProfile\wallpaper.jpg" -Force
+                }
+              }
+            } catch {
+              Write-Host "[WARNING] Gagal set wallpaper user $env:USER : $($_.Exception.Message)"
+            }
+          }
+
+          Write-Host "[4/6] Ngrok setup..."
+          Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
+          Expand-Archive "ngrok.zip" -DestinationPath "." -Force
+          .\ngrok.exe config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+          Write-Host "[5/6] Start ngrok tunnel..."
+          Start-Process -FilePath ".\ngrok.exe" -ArgumentList "tcp 3389 --log=stdout" -RedirectStandardOutput "ngrok.log" -NoNewWindow
+          Start-Sleep -Seconds 10
+
+          Write-Host "==============================="
+          Write-Host " RDP READY (Ngrok)"
+          Write-Host " User     : $env:USER"
+          Write-Host " Password : $env:PASS"
+          Write-Host " Wallpaper: $wallpaperPath"
+          Write-Host " Cek alamat TCP di dashboard.ngrok.com"
+          Write-Host "==============================="
+
+          Write-Host "[6/6] Auto-restart scheduler..."
+          $TotalSec = $env:TIMEOUT_MIN * 60
+          $RestartAt = $TotalSec - ($env:RESTART_BEFORE_MIN * 60)
+
+          $restartScript = {
+            param($At, $Token, $Repo, $Ref, $OS)
+            Start-Sleep -Seconds $At
+            Write-Host ">>> Memicu workflow restart..."
+            $headers = @{
+              Authorization = "Bearer $Token"
+              Accept        = "application/vnd.github+json"
+              "X-GitHub-Api-Version" = "2022-11-28"
+            }
+            $body = @{
+              ref    = $Ref
+              inputs = @{ osChoice = $OS; isRestart = "true" }
+            } | ConvertTo-Json
+
+            try {
+              Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/actions/workflows/$(Split-Path $env:GITHUB_WORKFLOW_REF -Leaf)/dispatches" `
+                -Method Post -Headers $headers -Body $body -ContentType "application/json"
+              Write-Host ">>> Restart berhasil."
+            } catch {
+              Write-Host ">>> Gagal restart: $($_.Exception.Message)"
+            }
+          }
+
+          Start-Job -ScriptBlock $restartScript -ArgumentList $RestartAt, $env:GH_TOKEN, $env:GH_REPO, $env:GH_REF, $env:OS_CHOICE_VAL | Out-Null
+          Start-Sleep -Seconds $TotalSec
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+
+      # ============================================================
+      # LINUX RDP (Ngrok)
+      # ============================================================
+      - name: Setup RDP (Linux)
+        if: ${{ needs.resolve.outputs.family == 'linux' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref_name }}
+          OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
+          WORKFLOW_FILE: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          echo "[1/6] User setup..."
+          if ! id "$USER" &>/dev/null; then sudo useradd -m -s /bin/bash "$USER"; fi
+          echo "$USER:$PASS" | sudo chpasswd
+          echo "$USER ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/$USER >/dev/null
+
+          echo "[2/6] Install xrdp..."
+          sudo apt-get update -y -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            xrdp xfce4 xfce4-goodies dbus-x11 curl openssl unzip jq >/dev/null
+          echo "xfce4-session" > ~/.xsession
+          sudo cp ~/.xsession /home/$USER/.xsession || true
+          sudo chown $USER:$USER /home/$USER/.xsession || true
+          sudo systemctl enable xrdp
+          sudo systemctl restart xrdp
+
+          echo "[3/6] Ngrok setup..."
+          curl -sSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o ngrok.zip
+          sudo unzip -o ngrok.zip -d /usr/local/bin/ >/dev/null
+          sudo chmod +x /usr/local/bin/ngrok
+          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+          echo "[4/6] Start tunnel..."
+          ngrok tcp 3389 --log=stdout > /tmp/ngrok.log 2>&1 &
+          sleep 5
+          NGROK_URL=$(grep -o 'tcp://[^ ]*' /tmp/ngrok.log | head -n1 | sed 's|tcp://||' || echo "gagal-ambil-url")
+
+          echo "==============================="
+          echo " RDP READY (Ngrok)"
+          echo " Host     : $NGROK_URL"
+          echo " User     : $USER"
+          echo " Password : $PASS"
+          echo "==============================="
+
+          echo "[5/6] Auto-restart scheduler..."
+          WF_FILE=$(basename "$WORKFLOW_FILE")
+          TotalSec=$(( TIMEOUT_MIN * 60 ))
+          RestartAt=$(( TotalSec - RESTART_BEFORE_MIN * 60 ))
+
+          (
+            sleep "$RestartAt"
+            curl -sS -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/$GH_REPO/actions/workflows/$WF_FILE/dispatches" \
+              -d "{\"ref\":\"$GH_REF\",\"inputs\":{\"osChoice\":\"$OS_CHOICE_VAL\",\"isRestart\":\"true\"}}"
+          ) &
+
+          echo "[6/6] Running..."
+          sleep "$TotalSec"
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+
+      # ============================================================
+      # MACOS VNC (Ngrok)
+      # ============================================================
+      - name: Setup VNC (macOS)
+        if: ${{ needs.resolve.outputs.family == 'macos' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref_name }}
+          OS_CHOICE_VAL: ${{ needs.resolve.outputs.os_type }}
+          WORKFLOW_FILE: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          echo "[1/4] Aktivasi VNC..."
+          VNC_PASS=$(echo "$PASS" | cut -c1-8)
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on -restart -agent -privs -all \
+            -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS" 2>/dev/null || true
+
+          echo "[2/4] Ngrok setup..."
+          if ! command -v ngrok &>/dev/null; then brew install ngrok/ngrok/ngrok >/dev/null 2>&1 || true; fi
+          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+          echo "[3/4] Start tunnel..."
+          ngrok tcp 5900 --log=stdout > /tmp/ngrok.log 2>&1 &
+          sleep 5
+          NGROK_URL=$(grep -o 'tcp://[^ ]*' /tmp/ngrok.log | head -n1 | sed 's|tcp://||' || echo "gagal-ambil-url")
+
+          echo "==============================="
+          echo " VNC READY (Ngrok)"
+          echo " Host     : $NGROK_URL"
+          echo " Password : $VNC_PASS"
+          echo "==============================="
+
+          echo "[4/4] Auto-restart scheduler..."
+          WF_FILE=$(basename "$WORKFLOW_FILE")
+          TotalSec=$(( TIMEOUT_MIN * 60 ))
+          RestartAt=$(( TotalSec - RESTART_BEFORE_MIN * 60 ))
+          (
+            sleep "$RestartAt"
+            curl -sS -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/$GH_REPO/actions/workflows/$WF_FILE/dispatches" \
+              -d "{\"ref\":\"$GH_REF\",\"inputs\":{\"osChoice\":\"$OS_CHOICE_VAL\",\"isRestart\":\"true\"}}"
+          ) &
+          sleep "$TotalSec"
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+
+      - name: Ringkasan
+        if: always()
+        shell: bash
+        run: |
+          echo "========================================"
+          echo " Selesai: ${{ job.status }}"
+          echo " Runner : ${{ needs.resolve.outputs.runner }}"
+          echo "========================================"
