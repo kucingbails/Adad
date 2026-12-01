@@ -1,85 +1,38 @@
-name: RDP Windows via Tailscale (Full)
+name: RDP Windows via Tailscale (Fix)
 
 on:
   workflow_dispatch:
-    inputs:
-      osChoice:
-        description: 'Pilih Versi OS Environment'
-        required: true
-        type: choice
-        default: 'windows-2025'
-        options:
-          - windows-2025
-          - windows-latest
-          - windows-2022
-      isRestart:
-        description: 'Flag internal'
-        required: false
-        type: boolean
-        default: false
 
 env:
-  TIMEOUT_MIN: '355'           
-  RESTART_BEFORE_MIN: '10'     
   USER: 'gunzxyz1233'
   PASS: 'Gunz!XyZ#2025' 
-  WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
-  # AUTH KEY TAILSCALE KAMU
   TS_AUTHKEY: 'tskey-auth-k6FxfGAygk11CNTRL-fPxJpQBTmM2ou9rLt4KkM26dJGV4Y6Cv'
+  WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
 
 jobs:
-  resolve:
-    runs-on: ubuntu-latest
-    outputs:
-      runner: ${{ steps.map.outputs.runner }}
-    steps:
-      - name: Map OS choice
-        id: map
-        shell: bash
-        env:
-          OS_CHOICE: ${{ github.event.inputs.osChoice || 'windows-2025' }}
-        run: |
-          set -euo pipefail
-          if [[ "$OS_CHOICE" == windows* ]]; then
-            echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Hanya support Windows"; exit 1
-          fi
-
-  deploy-workspace:
-    needs: resolve
-    runs-on: ${{ needs.resolve.outputs.runner }}
+  deploy:
+    runs-on: windows-2025
     timeout-minutes: 360
     steps:
-      - name: Setup RDP & Tailscale Funnel
+      - name: Setup RDP & Tailscale
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          GH_REF: ${{ github.ref_name }}
-          OS_CHOICE_VAL: ${{ needs.resolve.outputs.runner }}
         run: |
-          Write-Host "[1/6] Konfigurasi user..."
-          $userExists = $null -ne (Get-LocalUser -Name $env:USER -ErrorAction SilentlyContinue)
-          if (-not $userExists) {
-            net user $env:USER $env:PASS /add
-            net localgroup Administrators $env:USER /add
-            net localgroup "Remote Desktop Users" $env:USER /add
-          } else {
-            net user $env:USER $env:PASS
-          }
+          Write-Host "[1/5] Bikin User..."
+          net user $env:USER $env:PASS /add
+          net localgroup Administrators $env:USER /add
+          net localgroup "Remote Desktop Users" $env:USER /add
+          
           $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
           Set-LocalUser -Name "runneradmin" -Password $securePass -ErrorAction SilentlyContinue
 
-          Write-Host "[2/6] Aktifkan RDP..."
+          Write-Host "[2/5] Aktifin RDP..."
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
 
-          Write-Host "[3/6] Download & Set Wallpaper..."
+          Write-Host "[3/5] Set Wallpaper..."
           $wallpaperPath = "C:\Windows\Web\Wallpaper\rdp-custom.jpg"
           $downloadSuccess = $false
           
-          # Trik Anti Gagal: Coba pakai curl dulu
           try {
             curl.exe -sL $env:WALLPAPER_URL -o $wallpaperPath
             if ((Test-Path $wallpaperPath) -and ((Get-Item $wallpaperPath).Length -gt 1000)) {
@@ -87,7 +40,6 @@ jobs:
             }
           } catch {}
           
-          # Kalau gagal, coba PowerShell
           if (-not $downloadSuccess) {
             try {
               Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
@@ -95,7 +47,6 @@ jobs:
             } catch {}
           }
           
-          # Kalau tetap gagal, pakai bawaan Windows
           if (-not $downloadSuccess) {
             $wallpaperPath = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
           }
@@ -116,64 +67,34 @@ jobs:
                 Set-ItemProperty -Path $userHive -Name TileWallpaper -Value "0"
               }
             }
+            Write-Host "[OK] Wallpaper berhasil dipasang!"
           } catch {}
 
-          Write-Host "[4/6] Install Tailscale..."
+          Write-Host "[4/5] Install & Setup Tailscale..."
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "$env:TEMP\tailscale.exe"
           Start-Process -FilePath "$env:TEMP\tailscale.exe" -ArgumentList "/quiet" -Wait
 
-          Write-Host "[5/6] Login & Buka Funnel..."
           $HostName = "rdp-windows-gunz"
           
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey $env:TS_AUTHKEY --hostname $HostName --accept-routes
+          & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg 3389
+
+          Write-Host "[5/5] Cek Domain..."
           
-          $funnelOutput = & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg 3389 2>&1
+          # Perintah yang lebih simpel buat ngambil domain
+          $tsStatus = & "C:\Program Files\Tailscale\tailscale.exe" status
+          $tsDomain = $tsStatus | Select-String -Pattern '([a-zA-Z0-9.-]+\.ts\.net)' | ForEach-Object { $_.Matches.Groups[1].Value } | Select-Object -First 1
           
-          if ($funnelOutput -match "Funnel is not enabled") {
-            Write-Host "======================================================="
-            Write-Host " [ERROR] FITUR FUNNEL BELUM DIAKTIFKAN!"
-            Write-Host " Buka link ini di browser, lalu klik Enable:"
-            Write-Host " https://login.tailscale.com/f/funnel"
-            Write-Host "======================================================="
-            exit 1
+          if (-not $tsDomain) {
+             Write-Host "[ERROR] Domain nggak kedetect. Pastikan Funnel udah di-ENABLE di dashboard Tailscale!"
+             Write-Host "Buka: https://login.tailscale.com/f/funnel"
           } else {
-            $domain = & "C:\Program Files\Tailscale\tailscale.exe" status --json | ConvertFrom-Json | Select-Object -ExpandProperty Self | Select-Object -ExpandProperty DNSName
-            $domain = $domain.TrimEnd('.')
-            
-            Write-Host "==============================="
-            Write-Host " RDP SIAP!"
-            Write-Host " Host     : $domain:3389"
-            Write-Host " User     : $env:USER"
-            Write-Host " Password : $env:PASS"
-            Write-Host "==============================="
+             Write-Host "==============================="
+             Write-Host " RDP SIAP BRO!"
+             Write-Host " Host     : $tsDomain`:3389"
+             Write-Host " User     : $env:USER"
+             Write-Host " Password : $env:PASS"
+             Write-Host "==============================="
           }
-
-          Write-Host "[6/6] Auto-restart scheduler..."
-          $TotalSec = [int]$env:TIMEOUT_MIN * 60
-          $RestartAt = $TotalSec - ([int]$env:RESTART_BEFORE_MIN * 60)
-
-          $restartScript = {
-            param($At, $Token, $Repo, $Ref, $OS)
-            Start-Sleep -Seconds $At
-            $headers = @{
-              Authorization = "Bearer $Token"
-              Accept        = "application/vnd.github+json"
-              "X-GitHub-Api-Version" = "2022-11-28"
-            }
-            $body = @{
-              ref    = $Ref
-              inputs = @{ osChoice = $OS; isRestart = "true" }
-            } | ConvertTo-Json
-            try {
-              Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/actions/workflows/$(Split-Path $env:GITHUB_WORKFLOW_REF -Leaf)/dispatches" `
-                -Method Post -Headers $headers -Body $body -ContentType "application/json"
-            } catch {}
-          }
-          Start-Job -ScriptBlock $restartScript -ArgumentList $RestartAt, $env:GH_TOKEN, $env:GH_REPO, $env:GH_REF, $env:OS_CHOICE_VAL | Out-Null
-          Start-Sleep -Seconds $TotalSec
-
-      - name: Ringkasan
-        if: always()
-        shell: bash
-        run: |
-          echo " Selesai: ${{ job.status }}"
+          
+          Start-Sleep -Seconds 21000
