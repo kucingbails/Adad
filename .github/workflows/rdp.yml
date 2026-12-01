@@ -95,14 +95,24 @@ jobs:
           NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
         run: |
           Write-Host "[1/6] Konfigurasi user..."
-          $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
-          try {
-            New-LocalUser -Name $env:USER -Password $securePass -PasswordNeverExpires -ErrorAction Stop
-            Add-LocalGroupMember -Group "Administrators" -Member $env:USER -ErrorAction SilentlyContinue
-            Add-LocalGroupMember -Group "Remote Desktop Users" -Member $env:USER -ErrorAction SilentlyContinue
-          } catch {
-            Set-LocalUser -Name $env:USER -Password $securePass
+          
+          # Cek apakah user sudah ada
+          $userExists = $null -ne (Get-LocalUser -Name $env:USER -ErrorAction SilentlyContinue)
+          
+          if (-not $userExists) {
+            # Jika belum ada, buat pakai perintah net user (lebih bandel dari New-LocalUser)
+            Write-Host "Membuat user baru: $env:USER"
+            net user $env:USER $env:PASS /add
+            net localgroup Administrators $env:USER /add
+            net localgroup "Remote Desktop Users" $env:USER /add
+          } else {
+            # Jika sudah ada, reset passwordnya
+            Write-Host "Mereset password user: $env:USER"
+            net user $env:USER $env:PASS
           }
+          
+          # Set password runneradmin juga biar aman
+          $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
           Set-LocalUser -Name "runneradmin" -Password $securePass -ErrorAction SilentlyContinue
 
           Write-Host "[2/6] Aktifkan RDP..."
