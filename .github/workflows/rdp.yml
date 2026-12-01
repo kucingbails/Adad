@@ -1,4 +1,4 @@
-name: RDP Windows via Tailscale Funnel (Auto Restart + Anti Gagal Wallpaper)
+name: RDP Windows via Tailscale Funnel (Auto Restart)
 
 on:
   workflow_dispatch:
@@ -12,12 +12,6 @@ on:
           - windows-2025
           - windows-latest
           - windows-2022
-          - ubuntu-latest
-          - ubuntu-24.04
-          - ubuntu-22.04
-          - macos-15
-          - macos-15-intel
-          - macos-latest
       isRestart:
         description: 'Flag internal (jangan diubah)'
         required: false
@@ -28,18 +22,17 @@ env:
   TIMEOUT_MIN: '355'           
   RESTART_BEFORE_MIN: '10'     
   USER: 'gunzxyz1233'
-  PASS: 'gunzxyz1233'
-  # Link wallpaper kamu
+  # PASSWORD UDAH DIKUATIN
+  PASS: 'Gunz!XyZ#2025' 
   WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
-  # Kunci Tailscale kamu
-  TS_AUTHKEY: 'tskey-api-kUBgPgYMtf11CNTRL-Te86qyPdmXFT6gqsR8seXF7sEqfmcBNF'
+  # AUTH KEY TAILSCALE KAMU YANG BARU
+  TS_AUTHKEY: 'tskey-auth-kc2Xn2AK3611CNTRL-7qRZYcGhryVKdWuV6i6myVczy5MXq4Lpf'
 
 jobs:
   resolve:
     runs-on: ubuntu-latest
     outputs:
       runner: ${{ steps.map.outputs.runner }}
-      family: ${{ steps.map.outputs.family }}
     steps:
       - name: Map OS choice
         id: map
@@ -48,40 +41,18 @@ jobs:
           OS_CHOICE: ${{ github.event.inputs.osChoice || 'windows-2025' }}
         run: |
           set -euo pipefail
-          case "$OS_CHOICE" in
-            windows-2025|windows-latest|windows-2022)
-              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
-              echo "family=windows"     >> "$GITHUB_OUTPUT"
-              ;;
-            ubuntu-latest|ubuntu-24.04|ubuntu-22.04)
-              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
-              echo "family=linux"       >> "$GITHUB_OUTPUT"
-              ;;
-            macos-15|macos-15-intel|macos-latest)
-              echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
-              echo "family=macos"       >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::OS tidak dikenal: $OS_CHOICE"; exit 1 ;;
-          esac
+          if [[ "$OS_CHOICE" == windows* ]]; then
+            echo "runner=$OS_CHOICE" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Hanya support Windows"; exit 1
+          fi
 
   deploy-workspace:
     needs: resolve
     runs-on: ${{ needs.resolve.outputs.runner }}
     timeout-minutes: 360
     steps:
-      - name: Info Awal
-        shell: bash
-        run: |
-          echo "Runner    : ${{ needs.resolve.outputs.runner }}"
-          echo "User RDP  : $USER"
-          echo "Timeout   : $TIMEOUT_MIN menit"
-
-      # ============================================================
-      # WINDOWS RDP (Tailscale Funnel + Anti Gagal Wallpaper)
-      # ============================================================
-      - name: Setup RDP (Windows)
-        if: ${{ needs.resolve.outputs.family == 'windows' }}
+      - name: Setup RDP & Tailscale Funnel
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -90,19 +61,14 @@ jobs:
           OS_CHOICE_VAL: ${{ needs.resolve.outputs.runner }}
         run: |
           Write-Host "[1/6] Konfigurasi user..."
-          
           $userExists = $null -ne (Get-LocalUser -Name $env:USER -ErrorAction SilentlyContinue)
-          
           if (-not $userExists) {
-            Write-Host "Membuat user baru: $env:USER"
             net user $env:USER $env:PASS /add
             net localgroup Administrators $env:USER /add
             net localgroup "Remote Desktop Users" $env:USER /add
           } else {
-            Write-Host "Mereset password user: $env:USER"
             net user $env:USER $env:PASS
           }
-          
           $securePass = ConvertTo-SecureString $env:PASS -AsPlainText -Force
           Set-LocalUser -Name "runneradmin" -Password $securePass -ErrorAction SilentlyContinue
 
@@ -113,46 +79,29 @@ jobs:
           Write-Host "[3/6] Download & Set Wallpaper..."
           $wallpaperPath = "C:\Windows\Web\Wallpaper\rdp-custom.jpg"
           $downloadSuccess = $false
-
-          # TRIK 1: Coba pakai curl.exe (lebih jarang diblokir dibanding PowerShell)
+          
           try {
-            Write-Host "Mencoba download pakai curl..."
             curl.exe -sL $env:WALLPAPER_URL -o $wallpaperPath
             if ((Test-Path $wallpaperPath) -and ((Get-Item $wallpaperPath).Length -gt 1000)) {
               $downloadSuccess = $true
-              Write-Host "Download via curl BERHASIL."
             }
-          } catch {
-             Write-Host "Curl gagal, lanjut ke metode 2..."
-          }
-
-          # TRIK 2: Kalau curl gagal, coba pakai Invoke-WebRequest
+          } catch {}
           if (-not $downloadSuccess) {
             try {
-              Write-Host "Mencoba download pakai PowerShell..."
               Invoke-WebRequest -Uri $env:WALLPAPER_URL -OutFile $wallpaperPath -ErrorAction Stop
               $downloadSuccess = $true
-              Write-Host "Download via PowerShell BERHASIL."
-            } catch {
-              Write-Host "[WARNING] Kedua metode gagal. Catbox mungkin ngeblokir IP server."
-            }
+            } catch {}
           }
-
-          # TRIK 3: Kalau dua-duanya gagal, pakai wallpaper bawaan Windows biar gak hitam
           if (-not $downloadSuccess) {
-            Write-Host "Menggunakan wallpaper bawaan Windows sebagai cadangan..."
             $wallpaperPath = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
           }
-
-          # Eksekusi pasang wallpaper
+          
           try {
             $regPath = "HKCU:\Control Panel\Desktop"
             Set-ItemProperty -Path $regPath -Name Wallpaper -Value $wallpaperPath
             Set-ItemProperty -Path $regPath -Name WallpaperStyle -Value "10"
             Set-ItemProperty -Path $regPath -Name TileWallpaper -Value "0"
-            
             Start-Process "RUNDLL32.EXE" -ArgumentList "user32.dll,UpdatePerUserSystemParameters" -NoNewWindow -Wait
-
             if ($env:USER -ne "runneradmin") {
               $sid = (Get-LocalUser -Name $env:USER).SID.Value
               $userHive = "Registry::HKEY_USERS\$sid\Control Panel\Desktop"
@@ -163,15 +112,13 @@ jobs:
                 Set-ItemProperty -Path $userHive -Name TileWallpaper -Value "0"
               }
             }
-            Write-Host "[OK] Wallpaper berhasil dipasang!"
-          } catch {
-            Write-Host "[ERROR] Gagal set registry wallpaper: $($_.Exception.Message)"
-          }
+          } catch {}
 
           Write-Host "[4/6] Install & Setup Tailscale Funnel..."
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "$env:TEMP\tailscale.exe"
           Start-Process -FilePath "$env:TEMP\tailscale.exe" -ArgumentList "/quiet" -Wait
 
+          # Pakai hostname statis
           $HostName = "rdp-windows-gunz"
           
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey $env:TS_AUTHKEY --hostname $HostName --accept-routes
@@ -212,129 +159,8 @@ jobs:
           Start-Job -ScriptBlock $restartScript -ArgumentList $RestartAt, $env:GH_TOKEN, $env:GH_REPO, $env:GH_REF, $env:OS_CHOICE_VAL | Out-Null
           Start-Sleep -Seconds $TotalSec
 
-      # ============================================================
-      # LINUX RDP (Tailscale Funnel)
-      # ============================================================
-      - name: Setup RDP (Linux)
-        if: ${{ needs.resolve.outputs.family == 'linux' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          GH_REF: ${{ github.ref_name }}
-          OS_CHOICE_VAL: ${{ needs.resolve.outputs.runner }}
-          WORKFLOW_FILE: ${{ github.workflow_ref }}
-        run: |
-          set -euo pipefail
-          echo "[1/6] User setup..."
-          if ! id "$USER" &>/dev/null; then sudo useradd -m -s /bin/bash "$USER"; fi
-          echo "$USER:$PASS" | sudo chpasswd
-          echo "$USER ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/$USER >/dev/null
-
-          echo "[2/6] Install xrdp..."
-          sudo apt-get update -y -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            xrdp xfce4 xfce4-goodies dbus-x11 curl openssl unzip jq >/dev/null
-          echo "xfce4-session" > ~/.xsession
-          sudo cp ~/.xsession /home/$USER/.xsession || true
-          sudo chown $USER:$USER /home/$USER/.xsession || true
-          sudo systemctl enable xrdp
-          sudo systemctl restart xrdp
-
-          echo "[3/6] Install Tailscale..."
-          curl -fsSL https://tailscale.com/install.sh | sh >/dev/null
-
-          echo "[4/6] Setup Tailscale Funnel..."
-          sudo tailscale up --authkey $TS_AUTHKEY --hostname "rdp-linux-gunz" --accept-routes
-          sudo tailscale funnel --bg 3389
-
-          echo "[5/6] Ambil Domain Funnel..."
-          DOMAIN=$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')
-          
-          echo "==============================="
-          echo " RDP READY (Tailscale Funnel)"
-          echo " Host     : $DOMAIN:3389"
-          echo " User     : $USER"
-          echo " Password : $PASS"
-          echo "==============================="
-
-          echo "[6/6] Auto-restart scheduler..."
-          WF_FILE=$(basename "$WORKFLOW_FILE")
-          TotalSec=$(( TIMEOUT_MIN * 60 ))
-          RestartAt=$(( TotalSec - RESTART_BEFORE_MIN * 60 ))
-
-          (
-            sleep "$RestartAt"
-            curl -sS -X POST \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/$GH_REPO/actions/workflows/$WF_FILE/dispatches" \
-              -d "{\"ref\":\"$GH_REF\",\"inputs\":{\"osChoice\":\"$OS_CHOICE_VAL\",\"isRestart\":\"true\"}}"
-          ) &
-
-          sleep "$TotalSec"
-
-      # ============================================================
-      # MACOS VNC (Tailscale Funnel)
-      # ============================================================
-      - name: Setup VNC (macOS)
-        if: ${{ needs.resolve.outputs.family == 'macos' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          GH_REF: ${{ github.ref_name }}
-          OS_CHOICE_VAL: ${{ needs.resolve.outputs.runner }}
-          WORKFLOW_FILE: ${{ github.workflow_ref }}
-        run: |
-          set -euo pipefail
-          echo "[1/5] Aktivasi VNC..."
-          VNC_PASS=$(echo "$PASS" | cut -c1-8)
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -activate -configure -access -on -restart -agent -privs -all \
-            -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS" 2>/dev/null || true
-
-          echo "[2/5] Install Tailscale..."
-          if ! command -v tailscale &>/dev/null; then
-            brew install --cask tailscale >/dev/null 2>&1 || true
-          fi
-          TS_BIN="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-          [ -x "$TS_BIN" ] || TS_BIN="$(command -v tailscale || true)"
-
-          echo "[3/5] Setup Tailscale Funnel..."
-          sudo "$TS_BIN" up --authkey $TS_AUTHKEY --hostname "rdp-macos-gunz" --accept-routes
-          sudo "$TS_BIN" funnel --bg 5900
-
-          echo "[4/5] Ambil Domain Funnel..."
-          DOMAIN=$(sudo "$TS_BIN" status --json | jq -r '.Self.DNSName' | sed 's/\.$//')
-
-          echo "==============================="
-          echo " VNC READY (Tailscale Funnel)"
-          echo " Host     : $DOMAIN:5900"
-          echo " Password : $VNC_PASS"
-          echo "==============================="
-
-          echo "[5/5] Auto-restart scheduler..."
-          WF_FILE=$(basename "$WORKFLOW_FILE")
-          TotalSec=$(( TIMEOUT_MIN * 60 ))
-          RestartAt=$(( TotalSec - RESTART_BEFORE_MIN * 60 ))
-          (
-            sleep "$RestartAt"
-            curl -sS -X POST \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/$GH_REPO/actions/workflows/$WF_FILE/dispatches" \
-              -d "{\"ref\":\"$GH_REF\",\"inputs\":{\"osChoice\":\"$OS_CHOICE_VAL\",\"isRestart\":\"true\"}}"
-          ) &
-          sleep "$TotalSec"
-
       - name: Ringkasan
         if: always()
         shell: bash
         run: |
-          echo "========================================"
           echo " Selesai: ${{ job.status }}"
-          echo " Runner : ${{ needs.resolve.outputs.runner }}"
-          echo "========================================"
