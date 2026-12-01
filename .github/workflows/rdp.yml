@@ -1,4 +1,4 @@
-name: RDP Windows via Cloudflare (Auto Restart + Wallpaper)
+name: RDP Windows via Ngrok (Auto Restart + Wallpaper)
 
 on:
   workflow_dispatch:
@@ -30,8 +30,7 @@ env:
   USER: 'gunzxyz1233'
   PASS: 'gunzxyz1233'
   WALLPAPER_URL: 'https://files.catbox.moe/juv7ny.jpg'
-  # TOKEN CLOUDFLARE KAMU
-  CF_TOKEN: 'eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9'
+  NGROK_TOKEN: '36yC6pBJfarSp8PSD1AHO3SgzJ4_7743LkWitVxttxVZmJ9eY'
 
 jobs:
   resolve:
@@ -84,7 +83,7 @@ jobs:
           echo "Timeout   : $TIMEOUT_MIN menit"
 
       # ============================================================
-      # WINDOWS RDP (Cloudflare + Wallpaper)
+      # WINDOWS RDP (Ngrok + Wallpaper)
       # ============================================================
       - name: Setup RDP (Windows)
         if: ${{ needs.resolve.outputs.family == 'windows' }}
@@ -144,18 +143,21 @@ jobs:
             Write-Host "[WARNING] Gagal download/set wallpaper: $($_.Exception.Message)"
           }
 
-          Write-Host "[4/6] Download Cloudflared..."
-          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "cloudflared.exe"
+          Write-Host "[4/6] Ngrok setup..."
+          Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
+          Expand-Archive "ngrok.zip" -DestinationPath "." -Force
+          .\ngrok.exe config add-authtoken $env:NGROK_TOKEN
 
-          Write-Host "[5/6] Start Cloudflare Tunnel..."
+          Write-Host "[5/6] Start ngrok tunnel..."
+          Start-Process -FilePath ".\ngrok.exe" -ArgumentList "tcp 3389 --log=stdout" -RedirectStandardOutput "ngrok.log" -NoNewWindow
+          Start-Sleep -Seconds 10
+
           Write-Host "==============================="
-          Write-Host " RDP READY (Cloudflare)"
+          Write-Host " RDP READY (Ngrok)"
           Write-Host " User     : $env:USER"
           Write-Host " Password : $env:PASS"
+          Write-Host " Cek alamat TCP di dashboard.ngrok.com"
           Write-Host "==============================="
-          
-          Start-Process -FilePath ".\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $env:CF_TOKEN" -RedirectStandardOutput "cf.log" -NoNewWindow
-          Start-Sleep -Seconds 10
 
           Write-Host "[6/6] Auto-restart scheduler..."
           $TotalSec = [int]$env:TIMEOUT_MIN * 60
@@ -182,7 +184,7 @@ jobs:
           Start-Sleep -Seconds $TotalSec
 
       # ============================================================
-      # LINUX RDP (Cloudflare)
+      # LINUX RDP (Ngrok)
       # ============================================================
       - name: Setup RDP (Linux)
         if: ${{ needs.resolve.outputs.family == 'linux' }}
@@ -210,15 +212,20 @@ jobs:
           sudo systemctl enable xrdp
           sudo systemctl restart xrdp
 
-          echo "[3/6] Download Cloudflared..."
-          curl -sSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
-          sudo chmod +x /usr/local/bin/cloudflared
+          echo "[3/6] Ngrok setup..."
+          curl -sSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.zip -o ngrok.zip
+          sudo unzip -o ngrok.zip -d /usr/local/bin/ >/dev/null
+          sudo chmod +x /usr/local/bin/ngrok
+          ngrok config add-authtoken $NGROK_TOKEN
 
-          echo "[4/6] Start Cloudflare Tunnel..."
-          cloudflared tunnel --no-autoupdate run --token $CF_TOKEN > /tmp/cf.log 2>&1 &
+          echo "[4/6] Start tunnel..."
+          ngrok tcp 3389 --log=stdout > /tmp/ngrok.log 2>&1 &
+          sleep 5
+          NGROK_URL=$(grep -o 'tcp://[^ ]*' /tmp/ngrok.log | head -n1 | sed 's|tcp://||' || echo "gagal-ambil-url")
 
           echo "==============================="
-          echo " RDP READY (Cloudflare)"
+          echo " RDP READY (Ngrok)"
+          echo " Host     : $NGROK_URL"
           echo " User     : $USER"
           echo " Password : $PASS"
           echo "==============================="
@@ -242,7 +249,7 @@ jobs:
           sleep "$TotalSec"
 
       # ============================================================
-      # MACOS VNC (Cloudflare)
+      # MACOS VNC (Ngrok)
       # ============================================================
       - name: Setup VNC (macOS)
         if: ${{ needs.resolve.outputs.family == 'macos' }}
@@ -261,17 +268,18 @@ jobs:
             -activate -configure -access -on -restart -agent -privs -all \
             -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS" 2>/dev/null || true
 
-          echo "[2/4] Download Cloudflared..."
-          curl -sSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz -o cloudflared.tgz
-          tar -xzf cloudflared.tgz
-          sudo mv cloudflared /usr/local/bin/
-          sudo chmod +x /usr/local/bin/cloudflared
+          echo "[2/4] Ngrok setup..."
+          if ! command -v ngrok &>/dev/null; then brew install ngrok/ngrok/ngrok >/dev/null 2>&1 || true; fi
+          ngrok config add-authtoken $NGROK_TOKEN
 
-          echo "[3/4] Start Cloudflare Tunnel..."
-          cloudflared tunnel --no-autoupdate run --token $CF_TOKEN > /tmp/cf.log 2>&1 &
+          echo "[3/4] Start tunnel..."
+          ngrok tcp 5900 --log=stdout > /tmp/ngrok.log 2>&1 &
+          sleep 5
+          NGROK_URL=$(grep -o 'tcp://[^ ]*' /tmp/ngrok.log | head -n1 | sed 's|tcp://||' || echo "gagal-ambil-url")
 
           echo "==============================="
-          echo " VNC READY (Cloudflare)"
+          echo " VNC READY (Ngrok)"
+          echo " Host     : $NGROK_URL"
           echo " Password : $VNC_PASS"
           echo "==============================="
 
