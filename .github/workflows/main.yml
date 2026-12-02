@@ -50,11 +50,9 @@ jobs:
               exit 1
           }
 
-      - name: Copy Wallpaper from Repo and Set Policies
+      - name: Copy Wallpaper and Set Policies
         run: |
-          # Mencari file gambar secara otomatis
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
-          
           if (-not $imageFile) {
               Write-Error "Tidak ada file gambar ditemukan di repository!"
               exit 1
@@ -63,10 +61,9 @@ jobs:
           Write-Host "Menggunakan gambar: $($imageFile.Name)"
           $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
           
-          # Copy gambar ke folder Windows
           Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
           
-          # Set Registry GPO
+          # Set Registry GPO (Memaksa wallpaper)
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
           Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
@@ -83,31 +80,47 @@ jobs:
               reg unload "HKU\DefaultProfile"
           }
 
-      - name: Apply Wallpaper Via Autologin Startup Script
+      - name: Setup Scheduled Task for Wallpaper
         run: |
-          # Setup Autologin
-          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1"
-          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial"
-          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz"
+          # 1. Buat script PowerShell yang bersih
+          $psScript = @"
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10' -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -Force
+          RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters
+          Stop-Process -Name explorer -Force
+          "@
+          $psScript | Out-File -FilePath "C:\Windows\set-wallpaper.ps1" -Encoding UTF8
 
-          $startupFolder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
-          $scriptPath = "$startupFolder\set-wallpaper.ps1"
+          # 2. Buat file BAT untuk mengeksekusi PowerShell tanpa membuka jendela
+          $batScript = "powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\set-wallpaper.ps1"
+          $batScript | Out-File -FilePath "C:\Windows\run-wallpaper.bat" -Encoding ASCII
+
+          # 3. Daftarkan ke Task Scheduler agar jalan otomatis saat user login
+          $action = New-ScheduledTaskAction -Execute "C:\Windows\run-wallpaper.bat"
+          $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
+          $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
           
-          # Menggunakan perintah simpel Windows, bebas dari error tanda kutip
-          $scriptLines = @(
-              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force",
-              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10' -Force",
-              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -Force",
-              "RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters",
-              "Stop-Process -Name explorer -Force"
-          )
+          Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzWallpaperTask" -Force
+
+          # 4. Setup Autologin (HAPUS tulisan "1" agar benar-benar aktif)
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
+
+      - name: Force Logon to Apply Wallpaper
+        run: |
+          # Menembak Autologin secara paksa agar Windows login di background
+          Write-Host "Memaksa Windows login untuk menerapkan wallpaper..."
+          Start-Process "C:\Windows\System32\logonui.exe" -ArgumentList "/auto" -Wait -ErrorAction SilentlyContinue
           
-          $scriptLines | Out-File -FilePath $scriptPath -Encoding UTF8
-          
-          # Tunggu sistem menerapkan wallpaper
-          Start-Sleep -Seconds 15
-          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0"
+          # Beri waktu 10 detik agar script wallpaper berjalan sempurna
+          Start-Sleep -Seconds 10
+
+          # Matikan Autologin lagi demi keamanan
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
       - name: Install Tailscale
         run: |
