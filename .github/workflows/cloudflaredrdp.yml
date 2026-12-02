@@ -187,6 +187,7 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
       - name: Auto Download Installer Game & APK + Detail Spek
+        continue-on-error: true
         run: |
           $desktopPath = "C:\Users\GunzOfficial\Desktop"
           $downloadPath = "C:\Users\GunzOfficial\Downloads"
@@ -210,27 +211,27 @@ jobs:
           )
           $spekText | Out-File -FilePath "$desktopPath\SPESIFIKASI_SERVER.txt" -Encoding UTF8
 
-          Write-Host "Mengunduh Installer Game PC dan Emulator Android..."
+          Write-Host "Mengunduh Installer Game PC dan Emulator Android (Direct Link)..."
           
-          $gameUrl = "https://download.epicgames.com/Builds/UnrealEngine/Launcher/EpicInstaller-15.17.1.msi"
-          $gameFile = "$downloadPath\EpicGamesLauncher_Installer.msi"
+          $gameUrl = "https://github.com/OpenRA/OpenRA/releases/download/release-20231010/OpenRA-release-20231010.exe"
+          $gameFile = "$downloadPath\Game_OpenRA_Installer.exe"
           if (-not (Test-Path $gameFile)) {
-              Invoke-WebRequest -Uri $gameUrl -OutFile $gameFile -ErrorAction SilentlyContinue
+              try { Invoke-WebRequest -Uri $gameUrl -OutFile $gameFile -ErrorAction Stop } catch { Write-Host "Gagal download Game" }
           }
 
-          $emuUrl = "https://encdn.ldmnq.com/download/package/LDPlayer_14.exe"
-          $emuFile = "$downloadPath\LDPlayer_Emulator_Installer.exe"
+          $emuUrl = "https://github.com/Genymobile/scrcpy/releases/download/v2.4/scrcpy-win64-v2.4.zip"
+          $emuFile = "$downloadPath\Emulator_Scrcpy.zip"
           if (-not (Test-Path $emuFile)) {
-              Invoke-WebRequest -Uri $emuUrl -OutFile $emuFile -ErrorAction SilentlyContinue
+              try { Invoke-WebRequest -Uri $emuUrl -OutFile $emuFile -ErrorAction Stop } catch { Write-Host "Gagal download Emulator" }
           }
 
           $apkUrl = "https://github.com/microsoft/mobile-game-samples/raw/main/com.unity.mobilegamesamples.2dgame.apk"
           $apkFile = "$downloadPath\Mobile_Game_Sample.apk"
           if (-not (Test-Path $apkFile)) {
-              Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -ErrorAction SilentlyContinue
+              try { Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -ErrorAction Stop } catch { Write-Host "Gagal download APK" }
           }
 
-          Write-Host "Semua file installer berhasil diunduh ke folder Downloads."
+          Write-Host "Selesai mencoba download file."
 
       - name: Install Cloudflared
         run: |
