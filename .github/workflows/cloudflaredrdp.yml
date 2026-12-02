@@ -1,5 +1,5 @@
 name: RDP CLOUDFLARED
-# rdp by gunzz modified - cloudflared version (Audio + Persistence Fixed)
+# rdp by gunzz modified - cloudflared version (Audio + Persistence + Auto-Renew)
 on:
   workflow_dispatch:
     inputs:
@@ -13,16 +13,54 @@ on:
           - windows-2025
           - windows-2025-vs2026
           - windows-2022
+  schedule:
+    # Cadangan: Jalan otomatis tiap 5 jam 50 menit jika auto-renew gagal
+    - cron: '50 */5 * * *'
 
 jobs:
   secure-rdp:
-    runs-on: ${{ inputs.windows_version }}
-    timeout-minutes: 3600
+    runs-on: ${{ inputs.windows_version || 'windows-latest' }}
+    # Maksimal 6 jam (360 menit). Kita pakai 350 menit agar ada waktu backup sebelum dimatikan paksa.
+    timeout-minutes: 350 
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # ==========================================
+      # 1. RESTORE DATA (Google Account & Apps)
+      # ==========================================
+      - name: Restore Chrome Profile & Downloads
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: rdp-backup-data
+          path: C:\BackupData
+
+      - name: Apply Restored Data
+        run: |
+          $backupChrome = "C:\BackupData\ChromeProfile"
+          $targetChrome = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
+          if (Test-Path $backupChrome) {
+              Write-Host "Menemukan backup Chrome. Merestore profil..."
+              Start-Sleep -Seconds 5
+              if (-not (Test-Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome")) {
+                  New-Item -ItemType Directory -Force -Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome"
+              }
+              Copy-Item -Path $backupChrome -Destination $targetChrome -Recurse -Force
+          }
+
+          $backupDownloads = "C:\BackupData\Downloads"
+          $targetDownloads = "C:\Users\GunzOfficial\Downloads"
+          if (Test-Path $backupDownloads) {
+              New-Item -ItemType Directory -Force -Path $targetDownloads | Out-Null
+              Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
+              Write-Host "File installasi berhasil direstore."
+          }
+
+      # ==========================================
+      # 2. KONFIGURASI RDP & AUDIO (DARI KODE ASLI KAMU)
+      # ==========================================
       - name: Configure Core RDP Settings By Gunz
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
@@ -36,15 +74,12 @@ jobs:
 
       - name: Enable RDP Audio Redirection
         run: |
-          # 1. Mengaktifkan Group Policy untuk Audio Redirection
           $rdpPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $rdpPolicy)) { New-Item -Path $rdpPolicy -Force | Out-Null }
           
-          # fDisableAudioCapture = 0 (Izinkan audio capture/playback)
           Set-ItemProperty -Path $rdpPolicy -Name "fDisableAudioCapture" -Value 0 -Type DWord -Force
           Set-ItemProperty -Path $rdpPolicy -Name "fDisableCam" -Value 0 -Type DWord -Force
 
-          # 2. Pastikan Layanan Windows Audio & Audio Endpoint Berjalan
           Set-Service -Name "Audiosrv" -StartupType Automatic
           Set-Service -Name "AudioEndpointBuilder" -StartupType Automatic
           Start-Service -Name "Audiosrv" -ErrorAction SilentlyContinue
@@ -52,17 +87,14 @@ jobs:
 
       - name: Optimize RDP Performance for Low Bandwidth
         run: |
-          # Matikan Nagle's Algorithm (bikin input keyboard lambat)
           $tcpPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
           Get-ChildItem $tcpPath | ForEach-Object {
               New-ItemProperty -Path $_.PSPath -Name "TcpNoDelay" -Value 1 -PropertyType DWORD -Force | Out-Null
               New-ItemProperty -Path $_.PSPath -Name "TcpAckFrequency" -Value 1 -PropertyType DWORD -Force | Out-Null
           }
           
-          # Matikan fitur visual yang berat (TAPI AUDIO DIBIARKAN NYALA)
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
           
-          # Paksa pakai TCP (karena Cloudflared TCP tunnel, UDP gak akan jalan)
           $tsPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
           Set-ItemProperty -Path $tsPath -Name "fClientDisableUDP" -Value 1 -Force
@@ -85,17 +117,33 @@ jobs:
 
       - name: Disable Chrome Cookie Clearing (Keep Google Logged In)
         run: |
-          # Set policy Chrome agar tidak menghapus cookie saat exit
           $chromePolicy = "HKLM:\SOFTWARE\Policies\Google\Chrome"
           if (-not (Test-Path $chromePolicy)) { New-Item -Path $chromePolicy -Force | Out-Null }
           
-          # 1 = Clear cookies on exit is DISABLED (artinya tetap disimpan)
           Set-ItemProperty -Path $chromePolicy -Name "ClearBrowsingDataOnExit" -Value 0 -Type DWord -Force
           Set-ItemProperty -Path $chromePolicy -Name "HomepageLocation" -Value "https://accounts.google.com" -Force
-
-          # Matikan opsi "Continue running background apps" jika ada
           Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
+      # ==========================================
+      # 3. AUTO DOWNLOAD APLIKASI EMULATOR
+      # ==========================================
+      - name: Auto Download Apps (BlueStacks & LDPlayer)
+        run: |
+          Write-Host "Mengunduh aplikasi..."
+          $dlPath = "C:\Users\GunzOfficial\Downloads"
+          New-Item -ItemType Directory -Force -Path $dlPath | Out-Null
+          
+          if (-not (Test-Path "$dlPath\BlueStacks_Installer.exe")) {
+              Invoke-WebRequest -Uri "https://cloud.bluestacks.com/api/getdownloadnow?platform=win&win_version=11" -OutFile "$dlPath\BlueStacks_Installer.exe"
+          }
+          
+          if (-not (Test-Path "$dlPath\LDPlayer_Installer.exe")) {
+              Invoke-WebRequest -Uri "https://encdn.ldmnq.com/download/package/LDPlayer_14.exe" -OutFile "$dlPath\LDPlayer_Installer.exe"
+          }
+
+      # ==========================================
+      # 4. WALLPAPER & STARTUP SETTINGS
+      # ==========================================
       - name: Copy Wallpaper and Set Policies
         run: |
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
@@ -124,7 +172,7 @@ jobs:
               reg unload "HKU\DefaultProfile"
           }
 
-      - name: Setup Scheduled Task for Wallpaper
+      - name: Setup Scheduled Task for Wallpaper & Startup
         run: |
           $psScript = @"
           Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force
@@ -149,24 +197,12 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
 
-      - name: Setup Auto-Logon and Startup Apps After Reboot
-        run: |
-          # 1. Pastikan login otomatis tetap berlaku setelah restart (konfigurasi Winlogon)
-          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
-          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
-          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
-
-          # 2. Daftarkan Chrome untuk berjalan otomatis saat login (agar sesi Google langsung muncul)
           $chromePath = "C:\Program Files\Google\Chrome\Application\chrome.exe"
           if (Test-Path $chromePath) {
-              $action = New-ScheduledTaskAction -Execute $chromePath -Argument "--restore-last-session"
-              $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
-              $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
-              Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzChromeStartup" -Force
+              $actionChrome = New-ScheduledTaskAction -Execute $chromePath -Argument "--restore-last-session"
+              $triggerChrome = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
+              Register-ScheduledTask -Action $actionChrome -Trigger $triggerChrome -Principal $principal -TaskName "GunzChromeStartup" -Force
               Write-Host "Chrome startup task registered."
-          } else {
-              Write-Host "Chrome belum terinstall, lewati pendaftaran startup."
           }
 
       - name: Force Logon to Apply Wallpaper
@@ -177,6 +213,9 @@ jobs:
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
+      # ==========================================
+      # 5. CLOUDFLARED TUNNEL
+      # ==========================================
       - name: Install Cloudflared
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "C:\Windows\System32\cloudflared.exe"
@@ -201,7 +240,39 @@ jobs:
 
           Write-Host "Cloudflared tunnel berhasil berjalan (PID: $($proc.Id))"
 
-      - name: Maintain Connection
+      # ==========================================
+      # 6. AUTO-RENEW TRIGGER (Jalan di menit ke-330 / 5.5 Jam)
+      # ==========================================
+      - name: Trigger Next Workflow Run (Auto-Renew)
+        run: |
+          Write-Host "Menyiapkan Auto-Renew..."
+          # Tunggu 5 jam 30 menit (19800 detik) sebelum memicu workflow baru
+          Start-Sleep -Seconds 19800
+          
+          # Gunakan API GitHub untuk memicu workflow baru
+          $url = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/${{ github.workflow }}/dispatches"
+          $headers = @{
+              "Authorization" = "token ${{ secrets.GH_PAT }}"
+              "Accept" = "application/vnd.github.v3+json"
+          }
+          $body = @{
+              "ref" = "${{ github.ref_name }}"
+              "inputs" = @{
+                  "windows_version" = "${{ inputs.windows_version || 'windows-latest' }}"
+              }
+          } | ConvertTo-Json
+
+          try {
+              Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $body -ContentType "application/json"
+              Write-Host "Workflow baru berhasil dipicu via API!"
+          } catch {
+              Write-Host "Gagal memicu API (Cek GH_PAT kamu): $_"
+          }
+
+      # ==========================================
+      # 7. MAINTAIN CONNECTION & AUTO BACKUP
+      # ==========================================
+      - name: Maintain Connection & Auto Backup
         run: |
           Write-Host "`n========================================="
           Write-Host "      RDP ACCESS (VIA CLOUDFLARED)       "
@@ -213,10 +284,10 @@ jobs:
           Write-Host "========================================="
           Write-Host " AUDIO FIX AKTIF: Pastikan di aplikasi RDP HP"
           Write-Host " kamu set Audio ke 'Play on this device'."
-          Write-Host " CHROME PERSISTENCE: Cookie tidak akan dihapus,"
-          Write-Host " akun Google tetap login setelah restart.`n"
+          Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 30 menit.`n"
           
           while ($true) {
+              # 1. Cek Cloudflared
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
@@ -227,5 +298,34 @@ jobs:
               } else {
                   Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id)"
               }
-              Start-Sleep -Seconds 300
+
+              # 2. Backup Profil Chrome & Downloads tiap 30 Menit
+              $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
+              $downloads = "C:\Users\GunzOfficial\Downloads"
+              
+              Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 3
+              
+              New-Item -ItemType Directory -Force -Path "C:\BackupData\ChromeProfile" | Out-Null
+              New-Item -ItemType Directory -Force -Path "C:\BackupData\Downloads" | Out-Null
+              
+              Copy-Item -Path $chromeProfile -Destination "C:\BackupData\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
+              Copy-Item -Path "$downloads\*" -Destination "C:\BackupData\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
+              
+              Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
+              Write-Host "Backup selesai pada $(Get-Date)"
+              
+              Start-Sleep -Seconds 1800 # Tidur 30 Menit sebelum backup lagi
           }
+
+      # ==========================================
+      # 8. UPLOAD BACKUP (Jalan saat workflow mati/cancel)
+      # ==========================================
+      - name: Upload Backup to Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rdp-backup-data
+          path: C:\BackupData
+          retention-days: 5
+          overwrite: true
