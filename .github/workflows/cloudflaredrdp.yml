@@ -1,5 +1,5 @@
-name: RDP NGROK
-# rdp by gunzz modified
+name: RDP CLOUDFLARED
+# rdp by gunzz modified - cloudflared version
 on:
   workflow_dispatch:
     inputs:
@@ -47,7 +47,7 @@ jobs:
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableAudioCapture" -Value 1 -Force
           
-          # Paksa pakai TCP (karena Ngrok TCP tunnel, UDP gak akan jalan)
+          # Paksa pakai TCP (karena Cloudflared TCP tunnel, UDP gak akan jalan)
           $tsPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
           Set-ItemProperty -Path $tsPath -Name "fClientDisableUDP" -Value 1 -Force
@@ -129,60 +129,67 @@ jobs:
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
-      - name: Install Ngrok
+      - name: Install Cloudflared
         run: |
-          Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
-          Expand-Archive -Path "ngrok.zip" -DestinationPath "C:\Windows\System32" -Force
-          Remove-Item "ngrok.zip" -Force
+          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "C:\Windows\System32\cloudflared.exe"
+          cloudflared --version
 
-      - name: Start Ngrok Tunnel
+      - name: Start Cloudflared Tunnel
         shell: pwsh
         run: |
-          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
-          
-          # Jalankan Ngrok secara background dengan Start-Job agar tidak terhenti saat step selesai
-          Start-Job -ScriptBlock { C:\Windows\System32\ngrok.exe tcp 3389 --region ap }
-          
-          $ngrokUrl = $null
-          $retries = 0
-          
-          # Looping nunggu Ngrok siap (maksimal 30 kali percobaan / 60 detik)
-          while (-not $ngrokUrl -and $retries -lt 30) {
-              Start-Sleep -Seconds 2
-              try {
-                  $ngrokApi = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -ErrorAction Stop
-                  $ngrokUrl = $ngrokApi.tunnels[0].public_url
-              } catch {
-                  # Abaikan error jika Ngrok belum siap
-              }
-              $retries++
-          }
-          
-          if (-not $ngrokUrl) {
-              Write-Error "Gagal mendapatkan URL dari Ngrok. Pastikan token valid."
+          # Jalankan Cloudflared sebagai service background agar port tetap hidup
+          # Token tunnel cloudflared
+          $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
+
+          # Start cloudflared tunnel secara background
+          Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" `
+            -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" `
+            -WindowStyle Hidden
+
+          Start-Sleep -Seconds 10
+
+          # Cek proses berjalan
+          $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
+          if (-not $proc) {
+              Write-Error "Cloudflared gagal berjalan!"
               exit 1
           }
-          
-          # Menggabungkan host dan port
-          $fullAddress = $ngrokUrl -replace '^tcp://', ''
-          echo "RDP_ADDRESS=$fullAddress" >> $env:GITHUB_ENV
-          Write-Host "Ngrok berhasil berjalan di: $fullAddress"
+
+          Write-Host "Cloudflared tunnel berhasil berjalan (PID: $($proc.Id))"
+          Write-Host "Catatan: Untuk melihat hostname RDP, buka dashboard Cloudflare Zero Trust"
+          Write-Host "         > Networks > Tunnels > pilih tunnel ini > Public Hostname"
 
       - name: Maintain Connection
         run: |
           Write-Host "`n========================================="
-          Write-Host "        RDP ACCESS (VIA NGROK)           "
+          Write-Host "      RDP ACCESS (VIA CLOUDFLARED)       "
           Write-Host "========================================="
-          Write-Host " Address  : $env:RDP_ADDRESS"
+          Write-Host " Tunnel   : Cloudflare Tunnel (token)"
           Write-Host " Username : GunzOfficial"
           Write-Host " Password : GunzSecure!2025@xyz"
           Write-Host " Windows  : ${{ inputs.windows_version }}"
+          Write-Host "========================================="
+          Write-Host " CARA AKSES:"
+          Write-Host " 1. Buka Cloudflare Zero Trust Dashboard"
+          Write-Host " 2. Masuk ke Networks > Tunnels"
+          Write-Host " 3. Pilih tunnel yang aktif, lihat Public Hostname"
+          Write-Host " 4. Gunakan hostname tersebut di aplikasi RDP"
           Write-Host "=========================================`n"
-          Write-Host " CATATAN: Copy 'Address' di atas, lalu paste"
-          Write-Host " langsung ke kolom 'PC Name / Address' di aplikasi RDP kamu."
-          Write-Host " Gunakan kualitas 16-bit dan resolusi rendah jika masih lag.`n"
+          Write-Host " CATATAN: Cloudflared tunnel token harus sudah"
+          Write-Host " dikonfigurasi dengan Public Hostname -> RDP"
+          Write-Host " (service: RDP, URL: localhost:3389) di dashboard.`n"
           
           while ($true) {
-              Write-Host "[$(Get-Date)] RDP Active"
+              # Pastikan cloudflared tetap hidup, restart kalau mati
+              $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
+              if (-not $proc) {
+                  Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
+                  $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
+                  Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" `
+                    -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" `
+                    -WindowStyle Hidden
+              } else {
+                  Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id)"
+              }
               Start-Sleep -Seconds 300
           }
