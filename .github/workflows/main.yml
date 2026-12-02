@@ -47,32 +47,46 @@ jobs:
               exit 1
           }
 
-      - name: Set Custom Wallpaper
+      - name: Download and Set Custom Wallpaper Policies
         run: |
           $wallpaperUrl = "https://files.catbox.moe/juv7ny.jpg"
           $wallpaperPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
           
+          # 1. Download Wallpaper
           Invoke-WebRequest -Uri $wallpaperUrl -OutFile $wallpaperPath -UseBasicParsing
           
-          # Terapkan ke semua user via Default Profile (HKU\.DEFAULT) dan current user (HKLM)
+          # 2. Set Registry GPO (Memaksa wallpaper terkunci)
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
           Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $wallpaperPath -Force
           Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
           Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
-          
-          # Terapkan ke profil default agar user baru (GunzOfficial) dapat wallpaper ini saat login
+
+          # 3. Suntik ke profil default
           $defaultHive = "C:\Users\Default\NTUSER.DAT"
           if (Test-Path $defaultHive) {
               reg load "HKU\DefaultProfile" $defaultHive
-              $desktopKey = "HKU\DefaultProfile\Control Panel\Desktop"
-              reg add $desktopKey /v Wallpaper /t REG_SZ /d $wallpaperPath /f
-              reg add $desktopKey /v WallpaperStyle /t REG_SZ /d "10" /f
-              reg add $desktopKey /v TileWallpaper /t REG_SZ /d "0" /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d $wallpaperPath /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f
               reg unload "HKU\DefaultProfile"
           }
+
+      - name: Apply Wallpaper Via Autologin Startup Script
+        run: |
+          # Setup Autologin
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1"
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial"
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz"
+
+          # Buat script Startup untuk memaksa ganti wallpaper & restart explorer
+          $psScript = @"
+          `$wallpaperPath = 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg'
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value `$wallpaperPath -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value "10" -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value "0" -Force
           
-          # Paksa refresh wallpaper
           Add-Type @"
           using System;
           using System.Runtime.InteropServices;
@@ -81,7 +95,16 @@ jobs:
               public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
           }
           "@
-          [Wallpaper]::SystemParametersInfo(20, 0, $wallpaperPath, 3) | Out-Null
+          [Wallpaper]::SystemParametersInfo(20, 0, `$wallpaperPath, 3) | Out-Null
+          Stop-Process -Name explorer -Force
+          "@
+          
+          $startupFolder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
+          $psScript | Out-File -FilePath "$startupFolder\set-wallpaper.ps1" -Encoding UTF8
+          
+          # Tunggu 15 detik agar script startup jalan, lalu matikan autologin
+          Start-Sleep -Seconds 15
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0"
 
       - name: Install Tailscale
         run: |
