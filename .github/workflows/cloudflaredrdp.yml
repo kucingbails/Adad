@@ -28,19 +28,19 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Fake WMI Specs (CPU, GPU, RAM)
+      - name: Fake WMI Specs (Registry Safe)
         run: |
           $cpuName = "AMD EPYC 7763 64-Core Processor"
           $gpuName = "NVIDIA GeForce RTX 4090"
           
-          Set-CimInstance -ClassName Win32_Processor -Property @{Name=$cpuName}
-          Set-CimInstance -ClassName Win32_ComputerSystem -Property @{TotalPhysicalMemory=274877906944}
-          $gpu = Get-CimInstance -ClassName Win32_VideoController | Select-Object -First 1
-          if ($gpu) { Set-CimInstance -InputObject $gpu -Property @{Name=$gpuName; AdapterRAM=25769803776} }
-          
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0" -Name "ProcessorNameString" -Value $cpuName -Force
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemManufacturer" -Value "Supermicro" -Force
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemProductName" -Value "AS-8125GS-TNHR" -Force
+          
+          $gpuPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"
+          if (Test-Path $gpuPath) {
+              Set-ItemProperty -Path $gpuPath -Name "DriverDesc" -Value $gpuName -Force
+          }
 
       - name: Create RDP User with Secure Password
         run: |
