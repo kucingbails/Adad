@@ -1,4 +1,4 @@
-name: RDP
+name: RDP NGROK
 # rdp by gunzz modified
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
               New-ItemProperty -Path $_.PSPath -Name "TcpAckFrequency" -Value 1 -PropertyType DWORD -Force | Out-Null
           }
           
-          # Matikan fitur visual yang berat (shadow, animasi, wallpaper solid color)
+          # Matikan fitur visual yang berat
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableAudioCapture" -Value 1 -Force
           
@@ -136,23 +136,37 @@ jobs:
           Remove-Item "ngrok.zip" -Force
 
       - name: Start Ngrok Tunnel
+        shell: pwsh
         run: |
           ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
           
-          # Gunakan --region ap (Asia Pacific) agar rute lebih dekat dari Indonesia
-          Start-Process -FilePath "C:\Windows\System32\ngrok.exe" -ArgumentList "tcp 3389 --region ap" -WindowStyle Hidden
+          # Jalankan Ngrok secara background dengan Start-Job agar tidak terhenti saat step selesai
+          Start-Job -ScriptBlock { C:\Windows\System32\ngrok.exe tcp 3389 --region ap }
           
-          # Tunggu inisialisasi Ngrok
-          Start-Sleep -Seconds 12
+          $ngrokUrl = $null
+          $retries = 0
           
-          # Ambil URL dan Port dari API Ngrok
-          $ngrokApi = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels"
-          $ngrokUrl = $ngrokApi.tunnels[0].public_url
+          # Looping nunggu Ngrok siap (maksimal 30 kali percobaan / 60 detik)
+          while (-not $ngrokUrl -and $retries -lt 30) {
+              Start-Sleep -Seconds 2
+              try {
+                  $ngrokApi = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels" -ErrorAction Stop
+                  $ngrokUrl = $ngrokApi.tunnels[0].public_url
+              } catch {
+                  # Abaikan error jika Ngrok belum siap
+              }
+              $retries++
+          }
           
-          # Menggabungkan host dan port menjadi satu (menghapus tcp://)
+          if (-not $ngrokUrl) {
+              Write-Error "Gagal mendapatkan URL dari Ngrok. Pastikan token valid."
+              exit 1
+          }
+          
+          # Menggabungkan host dan port
           $fullAddress = $ngrokUrl -replace '^tcp://', ''
-          
           echo "RDP_ADDRESS=$fullAddress" >> $env:GITHUB_ENV
+          Write-Host "Ngrok berhasil berjalan di: $fullAddress"
 
       - name: Maintain Connection
         run: |
