@@ -15,7 +15,6 @@ on:
           - windows-2022
           - ubuntu-latest
   schedule:
-    # Berjalan otomatis setiap 6 jam (menit ke-0)
     - cron: '0 */6 * * *'
 
 concurrency:
@@ -25,7 +24,6 @@ concurrency:
 jobs:
   secure-rdp:
     runs-on: ${{ inputs.windows_version || 'windows-latest' }}
-    # Timeout 345 menit (5 jam 45 menit)
     timeout-minutes: 345 
 
     steps:
@@ -151,7 +149,7 @@ jobs:
         if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
-          if (-not $imageFile) { exit 1 }
+          if (-not $imageFile) { exit 0 }
           $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
           Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
@@ -262,7 +260,8 @@ jobs:
         if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
-          $TUNNEL_TOKEN = "${{ secrets.CF_TOKEN }}"
+          # TOKEN CLOUDFLARED ASLI KAMU
+          $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
           Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
           Start-Sleep -Seconds 10
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
@@ -309,7 +308,8 @@ jobs:
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
-                  $TUNNEL_TOKEN = "${{ secrets.CF_TOKEN }}"
+                  # TOKEN CLOUDFLARED ASLI KAMU
+                  $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
                   Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
               } else {
                   Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id) | Uptime: $([math]::Round($ELAPSED_TIME/60, 2)) menit"
@@ -394,15 +394,12 @@ jobs:
           curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
           
-          # Menjalankan Cloudflared di background jika token tersedia
-          if [ -n "${{ secrets.CF_TOKEN }}" ]; then
-            ./cloudflared tunnel run --token ${{ secrets.CF_TOKEN }} > /dev/null 2>&1 &
-            echo "Cloudflared berjalan di background."
-          fi
+          # Menjalankan Cloudflared di background menggunakan token kamu
+          ./cloudflared tunnel run --token "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9" > /dev/null 2>&1 &
+          echo "Cloudflared Ubuntu berjalan di background."
 
       - name: Keep Ubuntu Alive
         if: inputs.windows_version == 'ubuntu-latest'
         run: |
           echo "SSH Server berjalan. Workflow akan tidur selama 5 jam 45 menit."
-          # Menahan workflow agar tidak langsung mati
           sleep 20700
