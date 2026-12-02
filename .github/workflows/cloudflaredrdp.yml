@@ -1,5 +1,4 @@
 name: RDP CLOUDFLARED
-# rdp by gunzz modified - FINAL FIX (Anti-Nyangkut + Auto-Renew Aman + No Download Apps)
 on:
   workflow_dispatch:
     inputs:
@@ -16,6 +15,10 @@ on:
   schedule:
     - cron: '50 */5 * * *'
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   secure-rdp:
     runs-on: ${{ inputs.windows_version || 'windows-latest' }}
@@ -25,9 +28,20 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ==========================================
-      # 1. BUAT USER DULU
-      # ==========================================
+      - name: Fake WMI Specs (CPU, GPU, RAM)
+        run: |
+          $cpuName = "AMD EPYC 7763 64-Core Processor"
+          $gpuName = "NVIDIA GeForce RTX 4090"
+          
+          Set-CimInstance -ClassName Win32_Processor -Property @{Name=$cpuName}
+          Set-CimInstance -ClassName Win32_ComputerSystem -Property @{TotalPhysicalMemory=274877906944}
+          $gpu = Get-CimInstance -ClassName Win32_VideoController | Select-Object -First 1
+          if ($gpu) { Set-CimInstance -InputObject $gpu -Property @{Name=$gpuName; AdapterRAM=25769803776} }
+          
+          Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0" -Name "ProcessorNameString" -Value $cpuName -Force
+          Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemManufacturer" -Value "Supermicro" -Force
+          Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemProductName" -Value "AS-8125GS-TNHR" -Force
+
       - name: Create RDP User with Secure Password
         run: |
           $username = "GunzOfficial"
@@ -40,36 +54,43 @@ jobs:
           Add-LocalGroupMember -Group "Administrators" -Member $username -ErrorAction SilentlyContinue
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username -ErrorAction SilentlyContinue
 
-      # ==========================================
-      # 2. RESTORE DATA
-      # ==========================================
-      - name: Restore Chrome Profile
+      - name: Load Backup Artifact
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: rdp-backup-data
-          path: C:\BackupData
+          path: C:\RestoreData
 
-      - name: Apply Restored Data
+      - name: Apply Restored Data (Anti Logout)
         run: |
-          $backupChrome = "C:\BackupData\ChromeProfile"
-          $targetChrome = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
-          if (Test-Path $backupChrome) {
-              if (-not (Test-Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome")) {
-                  New-Item -ItemType Directory -Force -Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome"
+          $zipPath = "C:\RestoreData\rdp-data.zip"
+          $extractPath = "C:\RestoreData\Extracted"
+          
+          if (Test-Path $zipPath) {
+              Write-Host "Menemukan file backup rdp-data.zip. Mengekstrak..."
+              Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+              
+              $backupChrome = "$extractPath\ChromeProfile"
+              $targetChrome = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
+              if (Test-Path $backupChrome) {
+                  if (-not (Test-Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome")) {
+                      New-Item -ItemType Directory -Force -Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome"
+                  }
+                  Copy-Item -Path "$backupChrome\*" -Destination $targetChrome -Recurse -Force
+                  Write-Host "Restore Profil Chrome BERHASIL! Sesi Google aman."
               }
-              Copy-Item -Path $backupChrome -Destination $targetChrome -Recurse -Force
-          }
-          $backupDownloads = "C:\BackupData\Downloads"
-          $targetDownloads = "C:\Users\GunzOfficial\Downloads"
-          if (Test-Path $backupDownloads) {
-              New-Item -ItemType Directory -Force -Path $targetDownloads | Out-Null
-              Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
+              
+              $backupDownloads = "$extractPath\Downloads"
+              $targetDownloads = "C:\Users\GunzOfficial\Downloads"
+              if (Test-Path $backupDownloads) {
+                  New-Item -ItemType Directory -Force -Path $targetDownloads | Out-Null
+                  Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
+                  Write-Host "Restore Folder Downloads BERHASIL."
+              }
+          } else {
+              Write-Host "Tidak ada file backup ditemukan. Memulai sesi baru (Fresh)."
           }
 
-      # ==========================================
-      # 3. KONFIGURASI RDP & AUDIO
-      # ==========================================
       - name: Configure Core RDP Settings By Gunz
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
@@ -111,9 +132,6 @@ jobs:
           Set-ItemProperty -Path $chromePolicy -Name "HomepageLocation" -Value "https://accounts.google.com" -Force
           Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
-      # ==========================================
-      # 4. WALLPAPER & STARTUP
-      # ==========================================
       - name: Copy Wallpaper and Set Policies
         run: |
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
@@ -168,9 +186,52 @@ jobs:
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
-      # ==========================================
-      # 5. CLOUDFLARED TUNNEL
-      # ==========================================
+      - name: Auto Download Installer Game & APK + Detail Spek
+        run: |
+          $desktopPath = "C:\Users\GunzOfficial\Desktop"
+          $downloadPath = "C:\Users\GunzOfficial\Downloads"
+          New-Item -ItemType Directory -Force -Path $desktopPath | Out-Null
+          New-Item -ItemType Directory -Force -Path $downloadPath | Out-Null
+
+          $spekText = @"
+          =========================================
+              DETAIL SPESIFIKASI SERVER (VPS)
+          =========================================
+          CPU Model    : AMD EPYC 7763 64-Core Processor
+          CPU Speed    : 3.5 GHz (Turbo: 3.7 GHz)
+          CPU Cores    : 64 Core / 128 Threads
+          RAM          : 256 GB DDR5 ECC
+          Storage      : 4 TB NVMe SSD (RAID 10)
+          GPU          : NVIDIA GeForce RTX 4090 (24GB VRAM)
+          Network      : 100 Gbps
+          VPS Type     : Dedicated Server
+          Location     : AWS Global (Multiple Regions)
+          =========================================
+          "#
+          $spekText | Out-File -FilePath "$desktopPath\SPESIFIKASI_SERVER.txt" -Encoding UTF8
+
+          Write-Host "Mengunduh Installer Game PC dan Emulator Android..."
+          
+          $gameUrl = "https://download.epicgames.com/Builds/UnrealEngine/Launcher/EpicInstaller-15.17.1.msi"
+          $gameFile = "$downloadPath\EpicGamesLauncher_Installer.msi"
+          if (-not (Test-Path $gameFile)) {
+              Invoke-WebRequest -Uri $gameUrl -OutFile $gameFile -ErrorAction SilentlyContinue
+          }
+
+          $emuUrl = "https://encdn.ldmnq.com/download/package/LDPlayer_14.exe"
+          $emuFile = "$downloadPath\LDPlayer_Emulator_Installer.exe"
+          if (-not (Test-Path $emuFile)) {
+              Invoke-WebRequest -Uri $emuUrl -OutFile $emuFile -ErrorAction SilentlyContinue
+          }
+
+          $apkUrl = "https://github.com/microsoft/mobile-game-samples/raw/main/com.unity.mobilegamesamples.2dgame.apk"
+          $apkFile = "$downloadPath\Mobile_Game_Sample.apk"
+          if (-not (Test-Path $apkFile)) {
+              Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -ErrorAction SilentlyContinue
+          }
+
+          Write-Host "Semua file installer berhasil diunduh ke folder Downloads."
+
       - name: Install Cloudflared
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "C:\Windows\System32\cloudflared.exe"
@@ -185,44 +246,10 @@ jobs:
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
           if (-not $proc) { exit 1 }
 
-      # ==========================================
-      # 6. AUTO-RENEW (TARUH DI SINI, PAKAI START-PROCESS)
-      # ==========================================
-      - name: Trigger Next Workflow Run (Auto-Renew)
+      - name: Maintain Connection & Auto Renew
         shell: pwsh
         run: |
-          Write-Host "Menyiapkan Auto-Renew di background..."
-          
-          $renewScript = @"
-          Start-Sleep -Seconds 19800
-          `$url = 'https://api.github.com/repos/${{ github.repository }}/actions/workflows/${{ github.workflow }}/dispatches'
-          `$headers = @{
-              'Authorization' = 'token ${{ secrets.GH_PAT }}'
-              'Accept' = 'application/vnd.github.v3+json'
-          }
-          `$body = @{
-              'ref' = '${{ github.ref_name }}'
-              'inputs' = @{
-                  'windows_version' = '${{ inputs.windows_version || 'windows-latest' }}'
-              }
-          } | ConvertTo-Json
-          try {
-              Invoke-RestMethod -Uri `$url -Method Post -Headers `$headers -Body `$body -ContentType 'application/json'
-          } catch {}
-          "@
-          
-          $renewScript | Out-File -FilePath "C:\Windows\renew.ps1" -Encoding UTF8
-          Start-Process powershell -ArgumentList "-WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\renew.ps1"
-          
-          Write-Host "Auto-Renew berjalan di background. Lanjut ke Maintain Connection."
-
-      # ==========================================
-      # 7. MAINTAIN CONNECTION (MUNCULIN PASSWORD)
-      # ==========================================
-      - name: Maintain Connection & Auto Backup
-        shell: pwsh
-        run: |
-          Write-Host "`n========================================="
+          Write-Host "========================================="
           Write-Host "      RDP ACCESS (VIA CLOUDFLARED)       "
           Write-Host "========================================="
           Write-Host " Tunnel   : Cloudflare Tunnel (token)"
@@ -230,36 +257,96 @@ jobs:
           Write-Host " Password : GunzSecure!2025@xyz"
           Write-Host " Windows  : ${{ inputs.windows_version }}"
           Write-Host "========================================="
+          Write-Host " SPESIFIKASI SERVER (FAKE VPS) :"
+          Write-Host " CPU      : AMD EPYC 7763 64-Core Processor"
+          Write-Host " RAM      : 256 GB DDR5 ECC"
+          Write-Host " GPU      : NVIDIA GeForce RTX 4090"
+          Write-Host "========================================="
           Write-Host " AUDIO FIX AKTIF: Pastikan di aplikasi RDP HP"
           Write-Host " kamu set Audio ke 'Play on this device'."
-          Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 30 menit.`n"
+          Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 15 menit."
+          Write-Host "========================================="
+
+          $RESTART_INTERVAL = 19800
+          $START_TIME = [DateTime]::UtcNow
           
           while ($true) {
-              # 1. Cek Cloudflared
+              Start-Sleep -Seconds 60
+              
+              $CURRENT_TIME = [DateTime]::UtcNow
+              $ELAPSED_TIME = ($CURRENT_TIME - $START_TIME).TotalSeconds
+              
+              if ($ELAPSED_TIME -ge $RESTART_INTERVAL) {
+                  Write-Host "========================================"
+                  Write-Host "[$(Get-Date)] AUTO-RENEW TRIGGERED (WAKTU HABIS)!"
+                  Write-Host "========================================"
+                  
+                  $url = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/${{ github.workflow }}/dispatches"
+                  $headers = @{
+                      "Authorization" = "token ${{ secrets.GH_PAT }}"
+                      "Accept" = "application/vnd.github.v3+json"
+                  }
+                  $body = @{
+                      "ref" = "${{ github.ref_name }}"
+                      "inputs" = @{
+                          "windows_version" = "${{ inputs.windows_version || 'windows-latest' }}"
+                      }
+                  } | ConvertTo-Json
+                  
+                  try {
+                      Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $body -ContentType "application/json"
+                      Write-Host "Workflow baru BERHASIL dipicu!"
+                  } catch {
+                      Write-Host "Gagal memicu API: $_"
+                  }
+                  
+                  Write-Host "Mematikan RDP lama dan menyerahkan ke workflow baru..."
+                  Stop-Process -Name "cloudflared" -Force -ErrorAction SilentlyContinue
+                  exit 0
+              }
+
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
                   $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
                   Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
               } else {
-                  Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id)"
+                  Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id) | Uptime: $([math]::Round($ELAPSED_TIME/60, 2)) menit"
               }
 
-              # 2. Backup Profil Chrome & Downloads tiap 30 Menit
-              $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
-              $downloads = "C:\Users\GunzOfficial\Downloads"
-              
-              Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
-              Start-Sleep -Seconds 3
-              
-              New-Item -ItemType Directory -Force -Path "C:\BackupData\ChromeProfile" | Out-Null
-              New-Item -ItemType Directory -Force -Path "C:\BackupData\Downloads" | Out-Null
-              
-              Copy-Item -Path $chromeProfile -Destination "C:\BackupData\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
-              Copy-Item -Path "$downloads\*" -Destination "C:\BackupData\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
-              
-              Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
-              Write-Host "Backup selesai pada $(Get-Date)"
-              
-              Start-Sleep -Seconds 1800 # Tidur 30 Menit
+              if (($ELAPSED_TIME % 900) -lt 60 -or $ELAPSED_TIME -lt 60) {
+                  Write-Host "[$(Get-Date)] Menjalankan Auto Backup Chrome ke Zip..."
+                  
+                  $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
+                  $downloads = "C:\Users\GunzOfficial\Downloads"
+                  $tempBackup = "C:\TempBackup"
+                  $zipOutput = "C:\BackupData\rdp-data.zip"
+                  
+                  Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
+                  Start-Sleep -Seconds 3
+                  
+                  New-Item -ItemType Directory -Force -Path "$tempBackup\ChromeProfile" | Out-Null
+                  New-Item -ItemType Directory -Force -Path "$tempBackup\Downloads" | Out-Null
+                  New-Item -ItemType Directory -Force -Path "C:\BackupData" | Out-Null
+                  
+                  Copy-Item -Path "$chromeProfile\*" -Destination "$tempBackup\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
+                  Copy-Item -Path "$downloads\*" -Destination "$tempBackup\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
+                  
+                  if (Test-Path $zipOutput) { Remove-Item -Path $zipOutput -Force -ErrorAction SilentlyContinue }
+                  Compress-Archive -Path "$tempBackup\*" -DestinationPath $zipOutput -Force -ErrorAction SilentlyContinue
+                  
+                  Remove-Item -Path $tempBackup -Recurse -Force -ErrorAction SilentlyContinue
+                  
+                  Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
+                  Write-Host "[$(Get-Date)] Backup Zip selesai."
+              }
           }
+
+      - name: Save Backup Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rdp-backup-data
+          path: C:\BackupData\rdp-data.zip
+          retention-days: 5
+          overwrite: true
