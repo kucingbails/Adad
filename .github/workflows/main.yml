@@ -1,15 +1,26 @@
 name: RDP
-# rdp by yamzz modifed
+# rdp by gunzz modified
 on:
   workflow_dispatch:
+    inputs:
+      windows_version:
+        description: 'Pilih versi Windows'
+        required: true
+        default: 'windows-latest'
+        type: choice
+        options:
+          - windows-latest
+          - windows-2025
+          - windows-2025-vs2026
+          - windows-2022
 
 jobs:
   secure-rdp:
-    runs-on: windows-latest
+    runs-on: ${{ inputs.windows_version }}
     timeout-minutes: 3600
 
     steps:
-      - name: Configure Core RDP Settings By Yamzz
+      - name: Configure Core RDP Settings By Gunz
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
@@ -22,8 +33,8 @@ jobs:
 
       - name: Create RDP User with Secure Password
         run: |
-          $username = "user"
-          $password = "gunzxyz123A@"
+          $username = "GunzOfficial"
+          $password = "GunzOfficial@123"
           
           $securePass = ConvertTo-SecureString $password -AsPlainText -Force
           New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
@@ -35,6 +46,42 @@ jobs:
           if (-not (Get-LocalUser -Name $username)) {
               exit 1
           }
+
+      - name: Set Custom Wallpaper
+        run: |
+          $wallpaperUrl = "https://files.catbox.moe/juv7ny.jpg"
+          $wallpaperPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
+          
+          Invoke-WebRequest -Uri $wallpaperUrl -OutFile $wallpaperPath -UseBasicParsing
+          
+          # Terapkan ke semua user via Default Profile (HKU\.DEFAULT) dan current user (HKLM)
+          $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+          Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $wallpaperPath -Force
+          Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
+          Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
+          
+          # Terapkan ke profil default agar user baru (GunzOfficial) dapat wallpaper ini saat login
+          $defaultHive = "C:\Users\Default\NTUSER.DAT"
+          if (Test-Path $defaultHive) {
+              reg load "HKU\DefaultProfile" $defaultHive
+              $desktopKey = "HKU\DefaultProfile\Control Panel\Desktop"
+              reg add $desktopKey /v Wallpaper /t REG_SZ /d $wallpaperPath /f
+              reg add $desktopKey /v WallpaperStyle /t REG_SZ /d "10" /f
+              reg add $desktopKey /v TileWallpaper /t REG_SZ /d "0" /f
+              reg unload "HKU\DefaultProfile"
+          }
+          
+          # Paksa refresh wallpaper
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Wallpaper {
+              [DllImport("user32.dll", CharSet=CharSet.Auto)]
+              public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+          }
+          "@
+          [Wallpaper]::SystemParametersInfo(20, 0, $wallpaperPath, 3) | Out-Null
 
       - name: Install Tailscale
         run: |
@@ -76,8 +123,9 @@ jobs:
         run: |
           Write-Host "`n=== RDP ACCESS ==="
           Write-Host "Address: $env:TAILSCALE_IP"
-          Write-Host "Username: YamzzOfficial"
-          Write-Host "Password: YamzzOffical@123"
+          Write-Host "Username: GunzOfficial"
+          Write-Host "Password: GunzOfficial@123"
+          Write-Host "Windows: ${{ inputs.windows_version }}"
           Write-Host "==================`n"
           
           while ($true) {
