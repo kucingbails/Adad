@@ -1,5 +1,5 @@
 name: RDP CLOUDFLARED
-# rdp by gunzz modified - cloudflared version (Audio + Persistence + Auto-Renew)
+# rdp by gunzz modified - FINAL FIX (Anti-Nyangkut + Auto-Renew Aman + No Download Apps)
 on:
   workflow_dispatch:
     inputs:
@@ -14,13 +14,11 @@ on:
           - windows-2025-vs2026
           - windows-2022
   schedule:
-    # Cadangan: Jalan otomatis tiap 5 jam 50 menit jika auto-renew gagal
     - cron: '50 */5 * * *'
 
 jobs:
   secure-rdp:
     runs-on: ${{ inputs.windows_version || 'windows-latest' }}
-    # Maksimal 6 jam (360 menit). Kita pakai 350 menit agar ada waktu backup sebelum dimatikan paksa.
     timeout-minutes: 350 
 
     steps:
@@ -28,7 +26,22 @@ jobs:
         uses: actions/checkout@v4
 
       # ==========================================
-      # 1. RESTORE DATA (Google Account)
+      # 1. BUAT USER DULU
+      # ==========================================
+      - name: Create RDP User with Secure Password
+        run: |
+          $username = "GunzOfficial"
+          $password = "GunzSecure!2025@xyz"
+          
+          if (-not (Get-LocalUser -Name $username -ErrorAction SilentlyContinue)) {
+              $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+              New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
+          }
+          Add-LocalGroupMember -Group "Administrators" -Member $username -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username -ErrorAction SilentlyContinue
+
+      # ==========================================
+      # 2. RESTORE DATA
       # ==========================================
       - name: Restore Chrome Profile
         uses: actions/download-artifact@v4
@@ -42,36 +55,36 @@ jobs:
           $backupChrome = "C:\BackupData\ChromeProfile"
           $targetChrome = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
           if (Test-Path $backupChrome) {
-              Write-Host "Menemukan backup Chrome. Merestore profil..."
-              Start-Sleep -Seconds 5
               if (-not (Test-Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome")) {
                   New-Item -ItemType Directory -Force -Path "C:\Users\GunzOfficial\AppData\Local\Google\Chrome"
               }
               Copy-Item -Path $backupChrome -Destination $targetChrome -Recurse -Force
           }
+          $backupDownloads = "C:\BackupData\Downloads"
+          $targetDownloads = "C:\Users\GunzOfficial\Downloads"
+          if (Test-Path $backupDownloads) {
+              New-Item -ItemType Directory -Force -Path $targetDownloads | Out-Null
+              Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
+          }
 
       # ==========================================
-      # 2. KONFIGURASI RDP & AUDIO
+      # 3. KONFIGURASI RDP & AUDIO
       # ==========================================
       - name: Configure Core RDP Settings By Gunz
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
-
           netsh advfirewall firewall delete rule name="RDP-Tunnel"
           netsh advfirewall firewall add rule name="RDP-Tunnel" dir=in action=allow protocol=TCP localport=3389
-
           Restart-Service -Name TermService -Force
 
       - name: Enable RDP Audio Redirection
         run: |
           $rdpPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $rdpPolicy)) { New-Item -Path $rdpPolicy -Force | Out-Null }
-          
           Set-ItemProperty -Path $rdpPolicy -Name "fDisableAudioCapture" -Value 0 -Type DWord -Force
           Set-ItemProperty -Path $rdpPolicy -Name "fDisableCam" -Value 0 -Type DWord -Force
-
           Set-Service -Name "Audiosrv" -StartupType Automatic
           Set-Service -Name "AudioEndpointBuilder" -StartupType Automatic
           Start-Service -Name "Audiosrv" -ErrorAction SilentlyContinue
@@ -84,60 +97,34 @@ jobs:
               New-ItemProperty -Path $_.PSPath -Name "TcpNoDelay" -Value 1 -PropertyType DWORD -Force | Out-Null
               New-ItemProperty -Path $_.PSPath -Name "TcpAckFrequency" -Value 1 -PropertyType DWORD -Force | Out-Null
           }
-          
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
-          
           $tsPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
           Set-ItemProperty -Path $tsPath -Name "fClientDisableUDP" -Value 1 -Force
-          
           Restart-Service -Name TermService -Force
-
-      - name: Create RDP User with Secure Password
-        run: |
-          $username = "GunzOfficial"
-          $password = "GunzSecure!2025@xyz"
-          
-          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
-          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
-          Add-LocalGroupMember -Group "Administrators" -Member $username
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
-          
-          if (-not (Get-LocalUser -Name $username)) {
-              exit 1
-          }
 
       - name: Disable Chrome Cookie Clearing (Keep Google Logged In)
         run: |
           $chromePolicy = "HKLM:\SOFTWARE\Policies\Google\Chrome"
           if (-not (Test-Path $chromePolicy)) { New-Item -Path $chromePolicy -Force | Out-Null }
-          
           Set-ItemProperty -Path $chromePolicy -Name "ClearBrowsingDataOnExit" -Value 0 -Type DWord -Force
           Set-ItemProperty -Path $chromePolicy -Name "HomepageLocation" -Value "https://accounts.google.com" -Force
           Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
       # ==========================================
-      # 3. WALLPAPER & STARTUP SETTINGS
+      # 4. WALLPAPER & STARTUP
       # ==========================================
       - name: Copy Wallpaper and Set Policies
         run: |
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
-          if (-not $imageFile) {
-              Write-Error "Tidak ada file gambar ditemukan di repository!"
-              exit 1
-          }
-          
-          Write-Host "Menggunakan gambar: $($imageFile.Name)"
+          if (-not $imageFile) { exit 1 }
           $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
-          
           Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
-          
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
           Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
           Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
           Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
-
           $defaultHive = "C:\Users\Default\NTUSER.DAT"
           if (Test-Path $defaultHive) {
               reg load "HKU\DefaultProfile" $defaultHive
@@ -157,39 +144,32 @@ jobs:
           Stop-Process -Name explorer -Force
           "@
           $psScript | Out-File -FilePath "C:\Windows\set-wallpaper.ps1" -Encoding UTF8
-
           $batScript = "powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\set-wallpaper.ps1"
           $batScript | Out-File -FilePath "C:\Windows\run-wallpaper.bat" -Encoding ASCII
-
           $action = New-ScheduledTaskAction -Execute "C:\Windows\run-wallpaper.bat"
           $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
           $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
-          
           Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzWallpaperTask" -Force
-
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
-
           $chromePath = "C:\Program Files\Google\Chrome\Application\chrome.exe"
           if (Test-Path $chromePath) {
               $actionChrome = New-ScheduledTaskAction -Execute $chromePath -Argument "--restore-last-session"
               $triggerChrome = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
               Register-ScheduledTask -Action $actionChrome -Trigger $triggerChrome -Principal $principal -TaskName "GunzChromeStartup" -Force
-              Write-Host "Chrome startup task registered."
           }
 
       - name: Force Logon to Apply Wallpaper
         run: |
           Start-Process "C:\Windows\System32\logonui.exe" -ArgumentList "/auto" -Wait -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 10
-
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
       # ==========================================
-      # 4. CLOUDFLARED TUNNEL
+      # 5. CLOUDFLARED TUNNEL
       # ==========================================
       - name: Install Cloudflared
         run: |
@@ -200,54 +180,47 @@ jobs:
         shell: pwsh
         run: |
           $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
-
-          Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" `
-            -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" `
-            -WindowStyle Hidden
-
+          Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
           Start-Sleep -Seconds 10
-
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
-          if (-not $proc) {
-              Write-Error "Cloudflared gagal berjalan!"
-              exit 1
-          }
-
-          Write-Host "Cloudflared tunnel berhasil berjalan (PID: $($proc.Id))"
+          if (-not $proc) { exit 1 }
 
       # ==========================================
-      # 5. AUTO-RENEW TRIGGER
+      # 6. AUTO-RENEW (TARUH DI SINI, PAKAI START-PROCESS)
       # ==========================================
       - name: Trigger Next Workflow Run (Auto-Renew)
+        shell: pwsh
         run: |
-          Write-Host "Menyiapkan Auto-Renew..."
-          # Tunggu 5 jam 30 menit (19800 detik) sebelum memicu workflow baru
-          Start-Sleep -Seconds 19800
+          Write-Host "Menyiapkan Auto-Renew di background..."
           
-          # Gunakan API GitHub untuk memicu workflow baru
-          $url = "https://api.github.com/repos/${{ github.repository }}/actions/workflows/${{ github.workflow }}/dispatches"
-          $headers = @{
-              "Authorization" = "token ${{ secrets.GH_PAT }}"
-              "Accept" = "application/vnd.github.v3+json"
+          $renewScript = @"
+          Start-Sleep -Seconds 19800
+          `$url = 'https://api.github.com/repos/${{ github.repository }}/actions/workflows/${{ github.workflow }}/dispatches'
+          `$headers = @{
+              'Authorization' = 'token ${{ secrets.GH_PAT }}'
+              'Accept' = 'application/vnd.github.v3+json'
           }
-          $body = @{
-              "ref" = "${{ github.ref_name }}"
-              "inputs" = @{
-                  "windows_version" = "${{ inputs.windows_version || 'windows-latest' }}"
+          `$body = @{
+              'ref' = '${{ github.ref_name }}'
+              'inputs' = @{
+                  'windows_version' = '${{ inputs.windows_version || 'windows-latest' }}'
               }
           } | ConvertTo-Json
-
           try {
-              Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $body -ContentType "application/json"
-              Write-Host "Workflow baru berhasil dipicu via API!"
-          } catch {
-              Write-Host "Gagal memicu API (Cek GH_PAT kamu): $_"
-          }
+              Invoke-RestMethod -Uri `$url -Method Post -Headers `$headers -Body `$body -ContentType 'application/json'
+          } catch {}
+          "@
+          
+          $renewScript | Out-File -FilePath "C:\Windows\renew.ps1" -Encoding UTF8
+          Start-Process powershell -ArgumentList "-WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\renew.ps1"
+          
+          Write-Host "Auto-Renew berjalan di background. Lanjut ke Maintain Connection."
 
       # ==========================================
-      # 6. MAINTAIN CONNECTION & AUTO BACKUP
+      # 7. MAINTAIN CONNECTION (MUNCULIN PASSWORD)
       # ==========================================
       - name: Maintain Connection & Auto Backup
+        shell: pwsh
         run: |
           Write-Host "`n========================================="
           Write-Host "      RDP ACCESS (VIA CLOUDFLARED)       "
@@ -267,37 +240,26 @@ jobs:
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
                   $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
-                  Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" `
-                    -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" `
-                    -WindowStyle Hidden
+                  Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
               } else {
                   Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id)"
               }
 
-              # 2. Backup Profil Chrome tiap 30 Menit
+              # 2. Backup Profil Chrome & Downloads tiap 30 Menit
               $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
+              $downloads = "C:\Users\GunzOfficial\Downloads"
               
               Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
               
               New-Item -ItemType Directory -Force -Path "C:\BackupData\ChromeProfile" | Out-Null
+              New-Item -ItemType Directory -Force -Path "C:\BackupData\Downloads" | Out-Null
               
               Copy-Item -Path $chromeProfile -Destination "C:\BackupData\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
+              Copy-Item -Path "$downloads\*" -Destination "C:\BackupData\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
               
               Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
               Write-Host "Backup selesai pada $(Get-Date)"
               
-              Start-Sleep -Seconds 1800 # Tidur 30 Menit sebelum backup lagi
+              Start-Sleep -Seconds 1800 # Tidur 30 Menit
           }
-
-      # ==========================================
-      # 7. UPLOAD BACKUP
-      # ==========================================
-      - name: Upload Backup to Artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rdp-backup-data
-          path: C:\BackupData
-          retention-days: 5
-          overwrite: true
