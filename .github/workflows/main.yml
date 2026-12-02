@@ -52,23 +52,21 @@ jobs:
 
       - name: Copy Wallpaper from Repo and Set Policies
         run: |
-          # Mencari file gambar (.jpg, .jpeg, atau .png) secara otomatis di root repo
+          # Mencari file gambar secara otomatis
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
           
           if (-not $imageFile) {
-              Write-Error "Tidak ada file gambar (.jpg/.jpeg/.png) yang ditemukan di repository! Pastikan sudah diupload."
+              Write-Error "Tidak ada file gambar ditemukan di repository!"
               exit 1
           }
           
           Write-Host "Menggunakan gambar: $($imageFile.Name)"
-          
-          # Path tujuan (selalu kita ubah namanya jadi gunz-wallpaper.jpg agar sistem mudah membacanya)
           $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
           
           # Copy gambar ke folder Windows
           Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
           
-          # Set Registry GPO (Memaksa wallpaper terkunci)
+          # Set Registry GPO
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
           Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
@@ -93,25 +91,21 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial"
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz"
 
-          # Tentukan path file script
           $startupFolder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
           $scriptPath = "$startupFolder\set-wallpaper.ps1"
           
-          # Buat array berisi baris-baris kode PowerShell
+          # Menggunakan perintah simpel Windows, bebas dari error tanda kutip
           $scriptLines = @(
-              "`$wallpaperPath = 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg'",
-              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value `$wallpaperPath -Force",
+              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force",
               "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10' -Force",
               "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -Force",
-              "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Wallpaper { [DllImport(\"user32.dll\", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'",
-              "[Wallpaper]::SystemParametersInfo(20, 0, `$wallpaperPath, 3) | Out-Null",
+              "RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters",
               "Stop-Process -Name explorer -Force"
           )
           
-          # Simpan ke file startup
           $scriptLines | Out-File -FilePath $scriptPath -Encoding UTF8
           
-          # Tunggu 15 detik agar script startup jalan, lalu matikan autologin
+          # Tunggu sistem menerapkan wallpaper
           Start-Sleep -Seconds 15
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0"
 
