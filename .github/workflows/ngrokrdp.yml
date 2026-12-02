@@ -1,0 +1,174 @@
+name: RDP
+# rdp by gunzz modified
+on:
+  workflow_dispatch:
+    inputs:
+      windows_version:
+        description: 'Pilih versi Windows'
+        required: true
+        default: 'windows-latest'
+        type: choice
+        options:
+          - windows-latest
+          - windows-2025
+          - windows-2025-vs2026
+          - windows-2022
+
+jobs:
+  secure-rdp:
+    runs-on: ${{ inputs.windows_version }}
+    timeout-minutes: 3600
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure Core RDP Settings By Gunz
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
+
+          netsh advfirewall firewall delete rule name="RDP-Tunnel"
+          netsh advfirewall firewall add rule name="RDP-Tunnel" dir=in action=allow protocol=TCP localport=3389
+
+          Restart-Service -Name TermService -Force
+
+      - name: Optimize RDP Performance for Low Bandwidth
+        run: |
+          # Matikan Nagle's Algorithm (bikin input keyboard lambat)
+          $tcpPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
+          Get-ChildItem $tcpPath | ForEach-Object {
+              New-ItemProperty -Path $_.PSPath -Name "TcpNoDelay" -Value 1 -PropertyType DWORD -Force | Out-Null
+              New-ItemProperty -Path $_.PSPath -Name "TcpAckFrequency" -Value 1 -PropertyType DWORD -Force | Out-Null
+          }
+          
+          # Matikan fitur visual yang berat (shadow, animasi, wallpaper solid color)
+          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
+          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableAudioCapture" -Value 1 -Force
+          
+          # Paksa pakai TCP (karena Ngrok TCP tunnel, UDP gak akan jalan)
+          $tsPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
+          if (-not (Test-Path $tsPath)) { New-Item -Path $tsPath -Force | Out-Null }
+          Set-ItemProperty -Path $tsPath -Name "fClientDisableUDP" -Value 1 -Force
+          
+          Restart-Service -Name TermService -Force
+
+      - name: Create RDP User with Secure Password
+        run: |
+          $username = "GunzOfficial"
+          $password = "GunzSecure!2025@xyz"
+          
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $username
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
+          
+          if (-not (Get-LocalUser -Name $username)) {
+              exit 1
+          }
+
+      - name: Copy Wallpaper and Set Policies
+        run: |
+          $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
+          if (-not $imageFile) {
+              Write-Error "Tidak ada file gambar ditemukan di repository!"
+              exit 1
+          }
+          
+          Write-Host "Menggunakan gambar: $($imageFile.Name)"
+          $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
+          
+          Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
+          
+          $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+          Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
+          Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
+          Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
+
+          $defaultHive = "C:\Users\Default\NTUSER.DAT"
+          if (Test-Path $defaultHive) {
+              reg load "HKU\DefaultProfile" $defaultHive
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d $destinationPath /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f
+              reg unload "HKU\DefaultProfile"
+          }
+
+      - name: Setup Scheduled Task for Wallpaper
+        run: |
+          $psScript = @"
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10' -Force
+          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -Force
+          RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters
+          Stop-Process -Name explorer -Force
+          "@
+          $psScript | Out-File -FilePath "C:\Windows\set-wallpaper.ps1" -Encoding UTF8
+
+          $batScript = "powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Windows\set-wallpaper.ps1"
+          $batScript | Out-File -FilePath "C:\Windows\run-wallpaper.bat" -Encoding ASCII
+
+          $action = New-ScheduledTaskAction -Execute "C:\Windows\run-wallpaper.bat"
+          $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
+          $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
+          
+          Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzWallpaperTask" -Force
+
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
+
+      - name: Force Logon to Apply Wallpaper
+        run: |
+          Start-Process "C:\Windows\System32\logonui.exe" -ArgumentList "/auto" -Wait -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
+
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
+
+      - name: Install Ngrok
+        run: |
+          Invoke-WebRequest -Uri "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip" -OutFile "ngrok.zip"
+          Expand-Archive -Path "ngrok.zip" -DestinationPath "C:\Windows\System32" -Force
+          Remove-Item "ngrok.zip" -Force
+
+      - name: Start Ngrok Tunnel
+        run: |
+          ngrok config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+          
+          # Gunakan --region ap (Asia Pacific) agar rute lebih dekat dari Indonesia
+          Start-Process -FilePath "C:\Windows\System32\ngrok.exe" -ArgumentList "tcp 3389 --region ap" -WindowStyle Hidden
+          
+          # Tunggu inisialisasi Ngrok
+          Start-Sleep -Seconds 12
+          
+          # Ambil URL dan Port dari API Ngrok
+          $ngrokApi = Invoke-RestMethod -Uri "http://127.0.0.1:4040/api/tunnels"
+          $ngrokUrl = $ngrokApi.tunnels[0].public_url
+          
+          # Menggabungkan host dan port menjadi satu (menghapus tcp://)
+          $fullAddress = $ngrokUrl -replace '^tcp://', ''
+          
+          echo "RDP_ADDRESS=$fullAddress" >> $env:GITHUB_ENV
+
+      - name: Maintain Connection
+        run: |
+          Write-Host "`n========================================="
+          Write-Host "        RDP ACCESS (VIA NGROK)           "
+          Write-Host "========================================="
+          Write-Host " Address  : $env:RDP_ADDRESS"
+          Write-Host " Username : GunzOfficial"
+          Write-Host " Password : GunzSecure!2025@xyz"
+          Write-Host " Windows  : ${{ inputs.windows_version }}"
+          Write-Host "=========================================`n"
+          Write-Host " CATATAN: Copy 'Address' di atas, lalu paste"
+          Write-Host " langsung ke kolom 'PC Name / Address' di aplikasi RDP kamu."
+          Write-Host " Gunakan kualitas 16-bit dan resolusi rendah jika masih lag.`n"
+          
+          while ($true) {
+              Write-Host "[$(Get-Date)] RDP Active"
+              Start-Sleep -Seconds 300
+          }
