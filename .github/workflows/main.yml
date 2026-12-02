@@ -80,27 +80,23 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial"
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz"
 
-          # Buat script Startup untuk memaksa ganti wallpaper & restart explorer
-          $psScript = @"
-          `$wallpaperPath = 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg'
-          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value `$wallpaperPath -Force
-          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value "10" -Force
-          Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value "0" -Force
-          
-          Add-Type @"
-          using System;
-          using System.Runtime.InteropServices;
-          public class Wallpaper {
-              [DllImport("user32.dll", CharSet=CharSet.Auto)]
-              public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
-          }
-          "@
-          [Wallpaper]::SystemParametersInfo(20, 0, `$wallpaperPath, 3) | Out-Null
-          Stop-Process -Name explorer -Force
-          "@
-          
+          # Tentukan path file script
           $startupFolder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
-          $psScript | Out-File -FilePath "$startupFolder\set-wallpaper.ps1" -Encoding UTF8
+          $scriptPath = "$startupFolder\set-wallpaper.ps1"
+          
+          # Buat array berisi baris-baris kode PowerShell (tanpa Here-String agar aman)
+          $scriptLines = @(
+              "`$wallpaperPath = 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg'",
+              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value `$wallpaperPath -Force",
+              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10' -Force",
+              "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0' -Force",
+              "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class Wallpaper { [DllImport(\"user32.dll\", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'",
+              "[Wallpaper]::SystemParametersInfo(20, 0, `$wallpaperPath, 3) | Out-Null",
+              "Stop-Process -Name explorer -Force"
+          )
+          
+          # Simpan ke file startup
+          $scriptLines | Out-File -FilePath $scriptPath -Encoding UTF8
           
           # Tunggu 15 detik agar script startup jalan, lalu matikan autologin
           Start-Sleep -Seconds 15
