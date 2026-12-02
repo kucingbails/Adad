@@ -28,9 +28,9 @@ jobs:
         uses: actions/checkout@v4
 
       # ==========================================
-      # 1. RESTORE DATA (Google Account & Apps)
+      # 1. RESTORE DATA (Google Account)
       # ==========================================
-      - name: Restore Chrome Profile & Downloads
+      - name: Restore Chrome Profile
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
@@ -50,16 +50,8 @@ jobs:
               Copy-Item -Path $backupChrome -Destination $targetChrome -Recurse -Force
           }
 
-          $backupDownloads = "C:\BackupData\Downloads"
-          $targetDownloads = "C:\Users\GunzOfficial\Downloads"
-          if (Test-Path $backupDownloads) {
-              New-Item -ItemType Directory -Force -Path $targetDownloads | Out-Null
-              Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
-              Write-Host "File installasi berhasil direstore."
-          }
-
       # ==========================================
-      # 2. KONFIGURASI RDP & AUDIO (DARI KODE ASLI KAMU)
+      # 2. KONFIGURASI RDP & AUDIO
       # ==========================================
       - name: Configure Core RDP Settings By Gunz
         run: |
@@ -125,24 +117,7 @@ jobs:
           Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
       # ==========================================
-      # 3. AUTO DOWNLOAD APLIKASI EMULATOR
-      # ==========================================
-      - name: Auto Download Apps (BlueStacks & LDPlayer)
-        run: |
-          Write-Host "Mengunduh aplikasi..."
-          $dlPath = "C:\Users\GunzOfficial\Downloads"
-          New-Item -ItemType Directory -Force -Path $dlPath | Out-Null
-          
-          if (-not (Test-Path "$dlPath\BlueStacks_Installer.exe")) {
-              Invoke-WebRequest -Uri "https://cloud.bluestacks.com/api/getdownloadnow?platform=win&win_version=11" -OutFile "$dlPath\BlueStacks_Installer.exe"
-          }
-          
-          if (-not (Test-Path "$dlPath\LDPlayer_Installer.exe")) {
-              Invoke-WebRequest -Uri "https://encdn.ldmnq.com/download/package/LDPlayer_14.exe" -OutFile "$dlPath\LDPlayer_Installer.exe"
-          }
-
-      # ==========================================
-      # 4. WALLPAPER & STARTUP SETTINGS
+      # 3. WALLPAPER & STARTUP SETTINGS
       # ==========================================
       - name: Copy Wallpaper and Set Policies
         run: |
@@ -214,7 +189,7 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
       # ==========================================
-      # 5. CLOUDFLARED TUNNEL
+      # 4. CLOUDFLARED TUNNEL
       # ==========================================
       - name: Install Cloudflared
         run: |
@@ -241,7 +216,7 @@ jobs:
           Write-Host "Cloudflared tunnel berhasil berjalan (PID: $($proc.Id))"
 
       # ==========================================
-      # 6. AUTO-RENEW TRIGGER (Jalan di menit ke-330 / 5.5 Jam)
+      # 5. AUTO-RENEW TRIGGER
       # ==========================================
       - name: Trigger Next Workflow Run (Auto-Renew)
         run: |
@@ -270,7 +245,7 @@ jobs:
           }
 
       # ==========================================
-      # 7. MAINTAIN CONNECTION & AUTO BACKUP
+      # 6. MAINTAIN CONNECTION & AUTO BACKUP
       # ==========================================
       - name: Maintain Connection & Auto Backup
         run: |
@@ -299,18 +274,15 @@ jobs:
                   Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id)"
               }
 
-              # 2. Backup Profil Chrome & Downloads tiap 30 Menit
+              # 2. Backup Profil Chrome tiap 30 Menit
               $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
-              $downloads = "C:\Users\GunzOfficial\Downloads"
               
               Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
               
               New-Item -ItemType Directory -Force -Path "C:\BackupData\ChromeProfile" | Out-Null
-              New-Item -ItemType Directory -Force -Path "C:\BackupData\Downloads" | Out-Null
               
               Copy-Item -Path $chromeProfile -Destination "C:\BackupData\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
-              Copy-Item -Path "$downloads\*" -Destination "C:\BackupData\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
               
               Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
               Write-Host "Backup selesai pada $(Get-Date)"
@@ -319,7 +291,7 @@ jobs:
           }
 
       # ==========================================
-      # 8. UPLOAD BACKUP (Jalan saat workflow mati/cancel)
+      # 7. UPLOAD BACKUP
       # ==========================================
       - name: Upload Backup to Artifact
         if: always()
