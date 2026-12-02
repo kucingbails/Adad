@@ -1,5 +1,5 @@
 name: RDP CLOUDFLARED
-# rdp by gunzz modified - cloudflared version
+# rdp by gunzz modified - cloudflared version (Audio Fixed)
 on:
   workflow_dispatch:
     inputs:
@@ -34,6 +34,22 @@ jobs:
 
           Restart-Service -Name TermService -Force
 
+      - name: Enable RDP Audio Redirection
+        run: |
+          # 1. Mengaktifkan Group Policy untuk Audio Redirection
+          $rdpPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
+          if (-not (Test-Path $rdpPolicy)) { New-Item -Path $rdpPolicy -Force | Out-Null }
+          
+          # fDisableAudioCapture = 0 (Izinkan audio capture/playback)
+          Set-ItemProperty -Path $rdpPolicy -Name "fDisableAudioCapture" -Value 0 -Type DWord -Force
+          Set-ItemProperty -Path $rdpPolicy -Name "fDisableCam" -Value 0 -Type DWord -Force
+
+          # 2. Pastikan Layanan Windows Audio & Audio Endpoint Berjalan
+          Set-Service -Name "Audiosrv" -StartupType Automatic
+          Set-Service -Name "AudioEndpointBuilder" -StartupType Automatic
+          Start-Service -Name "Audiosrv" -ErrorAction SilentlyContinue
+          Start-Service -Name "AudioEndpointBuilder" -ErrorAction SilentlyContinue
+
       - name: Optimize RDP Performance for Low Bandwidth
         run: |
           # Matikan Nagle's Algorithm (bikin input keyboard lambat)
@@ -43,9 +59,9 @@ jobs:
               New-ItemProperty -Path $_.PSPath -Name "TcpAckFrequency" -Value 1 -PropertyType DWORD -Force | Out-Null
           }
           
-          # Matikan fitur visual yang berat
+          # Matikan fitur visual yang berat (TAPI AUDIO DIBIARKAN NYALA)
+          # fDisableCam = 1 (Matikan kamera untuk hemat bandwidth)
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
-          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableAudioCapture" -Value 1 -Force
           
           # Paksa pakai TCP (karena Cloudflared TCP tunnel, UDP gak akan jalan)
           $tsPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
@@ -137,18 +153,14 @@ jobs:
       - name: Start Cloudflared Tunnel
         shell: pwsh
         run: |
-          # Jalankan Cloudflared sebagai service background agar port tetap hidup
-          # Token tunnel cloudflared
           $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
 
-          # Start cloudflared tunnel secara background
           Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" `
             -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" `
             -WindowStyle Hidden
 
           Start-Sleep -Seconds 10
 
-          # Cek proses berjalan
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
           if (-not $proc) {
               Write-Error "Cloudflared gagal berjalan!"
@@ -156,8 +168,6 @@ jobs:
           }
 
           Write-Host "Cloudflared tunnel berhasil berjalan (PID: $($proc.Id))"
-          Write-Host "Catatan: Untuk melihat hostname RDP, buka dashboard Cloudflare Zero Trust"
-          Write-Host "         > Networks > Tunnels > pilih tunnel ini > Public Hostname"
 
       - name: Maintain Connection
         run: |
@@ -169,18 +179,10 @@ jobs:
           Write-Host " Password : GunzSecure!2025@xyz"
           Write-Host " Windows  : ${{ inputs.windows_version }}"
           Write-Host "========================================="
-          Write-Host " CARA AKSES:"
-          Write-Host " 1. Buka Cloudflare Zero Trust Dashboard"
-          Write-Host " 2. Masuk ke Networks > Tunnels"
-          Write-Host " 3. Pilih tunnel yang aktif, lihat Public Hostname"
-          Write-Host " 4. Gunakan hostname tersebut di aplikasi RDP"
-          Write-Host "=========================================`n"
-          Write-Host " CATATAN: Cloudflared tunnel token harus sudah"
-          Write-Host " dikonfigurasi dengan Public Hostname -> RDP"
-          Write-Host " (service: RDP, URL: localhost:3389) di dashboard.`n"
+          Write-Host " AUDIO FIX AKTIF: Pastikan di aplikasi RDP HP"
+          Write-Host " kamu set Audio ke 'Play on this device'.`n"
           
           while ($true) {
-              # Pastikan cloudflared tetap hidup, restart kalau mati
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
