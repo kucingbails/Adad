@@ -1,5 +1,5 @@
 name: RDP CLOUDFLARED
-# rdp by gunzz modified - cloudflared version (Audio Fixed)
+# rdp by gunzz modified - cloudflared version (Audio + Persistence Fixed)
 on:
   workflow_dispatch:
     inputs:
@@ -60,7 +60,6 @@ jobs:
           }
           
           # Matikan fitur visual yang berat (TAPI AUDIO DIBIARKAN NYALA)
-          # fDisableCam = 1 (Matikan kamera untuk hemat bandwidth)
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fDisableCam" -Value 1 -Force
           
           # Paksa pakai TCP (karena Cloudflared TCP tunnel, UDP gak akan jalan)
@@ -83,6 +82,19 @@ jobs:
           if (-not (Get-LocalUser -Name $username)) {
               exit 1
           }
+
+      - name: Disable Chrome Cookie Clearing (Keep Google Logged In)
+        run: |
+          # Set policy Chrome agar tidak menghapus cookie saat exit
+          $chromePolicy = "HKLM:\SOFTWARE\Policies\Google\Chrome"
+          if (-not (Test-Path $chromePolicy)) { New-Item -Path $chromePolicy -Force | Out-Null }
+          
+          # 1 = Clear cookies on exit is DISABLED (artinya tetap disimpan)
+          Set-ItemProperty -Path $chromePolicy -Name "ClearBrowsingDataOnExit" -Value 0 -Type DWord -Force
+          Set-ItemProperty -Path $chromePolicy -Name "HomepageLocation" -Value "https://accounts.google.com" -Force
+
+          # Matikan opsi "Continue running background apps" jika ada
+          Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
       - name: Copy Wallpaper and Set Policies
         run: |
@@ -137,6 +149,26 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
 
+      - name: Setup Auto-Logon and Startup Apps After Reboot
+        run: |
+          # 1. Pastikan login otomatis tetap berlaku setelah restart (konfigurasi Winlogon)
+          $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+          Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
+          Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
+
+          # 2. Daftarkan Chrome untuk berjalan otomatis saat login (agar sesi Google langsung muncul)
+          $chromePath = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+          if (Test-Path $chromePath) {
+              $action = New-ScheduledTaskAction -Execute $chromePath -Argument "--restore-last-session"
+              $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
+              $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
+              Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzChromeStartup" -Force
+              Write-Host "Chrome startup task registered."
+          } else {
+              Write-Host "Chrome belum terinstall, lewati pendaftaran startup."
+          }
+
       - name: Force Logon to Apply Wallpaper
         run: |
           Start-Process "C:\Windows\System32\logonui.exe" -ArgumentList "/auto" -Wait -ErrorAction SilentlyContinue
@@ -180,7 +212,9 @@ jobs:
           Write-Host " Windows  : ${{ inputs.windows_version }}"
           Write-Host "========================================="
           Write-Host " AUDIO FIX AKTIF: Pastikan di aplikasi RDP HP"
-          Write-Host " kamu set Audio ke 'Play on this device'.`n"
+          Write-Host " kamu set Audio ke 'Play on this device'."
+          Write-Host " CHROME PERSISTENCE: Cookie tidak akan dihapus,"
+          Write-Host " akun Google tetap login setelah restart.`n"
           
           while ($true) {
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
