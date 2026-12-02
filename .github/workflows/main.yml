@@ -20,6 +20,9 @@ jobs:
     timeout-minutes: 3600
 
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
       - name: Configure Core RDP Settings By Gunz
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
@@ -47,26 +50,36 @@ jobs:
               exit 1
           }
 
-      - name: Download and Set Custom Wallpaper Policies
+      - name: Copy Wallpaper from Repo and Set Policies
         run: |
-          $wallpaperUrl = "https://files.catbox.moe/juv7ny.jpg"
-          $wallpaperPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
+          # Mencari file gambar (.jpg, .jpeg, atau .png) secara otomatis di root repo
+          $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
           
-          # 1. Download Wallpaper
-          Invoke-WebRequest -Uri $wallpaperUrl -OutFile $wallpaperPath -UseBasicParsing
+          if (-not $imageFile) {
+              Write-Error "Tidak ada file gambar (.jpg/.jpeg/.png) yang ditemukan di repository! Pastikan sudah diupload."
+              exit 1
+          }
           
-          # 2. Set Registry GPO (Memaksa wallpaper terkunci)
+          Write-Host "Menggunakan gambar: $($imageFile.Name)"
+          
+          # Path tujuan (selalu kita ubah namanya jadi gunz-wallpaper.jpg agar sistem mudah membacanya)
+          $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
+          
+          # Copy gambar ke folder Windows
+          Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
+          
+          # Set Registry GPO (Memaksa wallpaper terkunci)
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
-          Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $wallpaperPath -Force
+          Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
           Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
           Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
 
-          # 3. Suntik ke profil default
+          # Suntik ke profil default
           $defaultHive = "C:\Users\Default\NTUSER.DAT"
           if (Test-Path $defaultHive) {
               reg load "HKU\DefaultProfile" $defaultHive
-              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d $wallpaperPath /f
+              reg add "HKU\DefaultProfile\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d $destinationPath /f
               reg add "HKU\DefaultProfile\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f
               reg add "HKU\DefaultProfile\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f
               reg unload "HKU\DefaultProfile"
@@ -84,7 +97,7 @@ jobs:
           $startupFolder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
           $scriptPath = "$startupFolder\set-wallpaper.ps1"
           
-          # Buat array berisi baris-baris kode PowerShell (tanpa Here-String agar aman)
+          # Buat array berisi baris-baris kode PowerShell
           $scriptLines = @(
               "`$wallpaperPath = 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg'",
               "Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value `$wallpaperPath -Force",
