@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       windows_version:
-        description: 'Pilih versi Windows atau Ubuntu'
+        description: 'Pilih versi Windows'
         required: true
         default: 'windows-latest'
         type: choice
@@ -13,7 +13,6 @@ on:
           - windows-2025
           - windows-2025-vs2026
           - windows-2022
-          - ubuntu-latest
   schedule:
     - cron: '17 */6 * * *'
     - cron: '47 */6 * * *'
@@ -51,11 +50,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ==========================================
-      # BLOK WINDOWS (RDP)
-      # ==========================================
       - name: Fake WMI Specs (Registry Safe)
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $cpuName = "AMD EPYC 7763 64-Core Processor"
           $gpuName = "NVIDIA GeForce RTX 4090"
@@ -70,7 +65,6 @@ jobs:
           }
 
       - name: Create RDP User with Secure Password
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $username = "GunzOfficial"
           $password = "GunzSecure!2025@xyz"
@@ -83,7 +77,6 @@ jobs:
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username -ErrorAction SilentlyContinue
 
       - name: Load Backup Artifact
-        if: inputs.windows_version != 'ubuntu-latest'
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
@@ -91,7 +84,6 @@ jobs:
           path: C:\RestoreData
 
       - name: Apply Restored Data (Anti Logout)
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $zipPath = "C:\RestoreData\rdp-data.zip"
           $extractPath = "C:\RestoreData\Extracted"
@@ -117,12 +109,19 @@ jobs:
                   Copy-Item -Path "$backupDownloads\*" -Destination $targetDownloads -Recurse -Force
                   Write-Host "Restore Folder Downloads BERHASIL."
               }
+              
+              $backupDesktop = "$extractPath\Desktop"
+              $targetDesktop = "C:\Users\GunzOfficial\Desktop"
+              if (Test-Path $backupDesktop) {
+                  New-Item -ItemType Directory -Force -Path $targetDesktop | Out-Null
+                  Copy-Item -Path "$backupDesktop\*" -Destination $targetDesktop -Recurse -Force
+                  Write-Host "Restore Folder Desktop BERHASIL."
+              }
           } else {
               Write-Host "Tidak ada file backup ditemukan. Memulai sesi baru (Fresh)."
           }
 
       - name: Configure Core RDP Settings By Gunz
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
@@ -132,7 +131,6 @@ jobs:
           Restart-Service -Name TermService -Force
 
       - name: Enable RDP Audio Redirection
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $rdpPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
           if (-not (Test-Path $rdpPolicy)) { New-Item -Path $rdpPolicy -Force | Out-Null }
@@ -144,7 +142,6 @@ jobs:
           Start-Service -Name "AudioEndpointBuilder" -ErrorAction SilentlyContinue
 
       - name: Optimize RDP Performance for Low Bandwidth
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $tcpPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
           Get-ChildItem $tcpPath | ForEach-Object {
@@ -158,7 +155,6 @@ jobs:
           Restart-Service -Name TermService -Force
 
       - name: Disable Chrome Cookie Clearing (Keep Google Logged In)
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $chromePolicy = "HKLM:\SOFTWARE\Policies\Google\Chrome"
           if (-not (Test-Path $chromePolicy)) { New-Item -Path $chromePolicy -Force | Out-Null }
@@ -167,7 +163,6 @@ jobs:
           Set-ItemProperty -Path $chromePolicy -Name "BackgroundModeEnabled" -Value 0 -Type DWord -Force
 
       - name: Copy Wallpaper and Set Policies
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
           if (-not $imageFile) { exit 0 }
@@ -188,7 +183,6 @@ jobs:
           }
 
       - name: Setup Scheduled Task for Wallpaper & Startup
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $psScript = @"
           Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value 'C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg' -Force
@@ -216,7 +210,6 @@ jobs:
           }
 
       - name: Force Logon to Apply Wallpaper
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           Start-Process "C:\Windows\System32\logonui.exe" -ArgumentList "/auto" -Wait -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 10
@@ -224,7 +217,6 @@ jobs:
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
       - name: Auto Download Installer Game & APK + Detail Spek
-        if: inputs.windows_version != 'ubuntu-latest'
         continue-on-error: true
         run: |
           $desktopPath = "C:\Users\GunzOfficial\Desktop"
@@ -271,14 +263,29 @@ jobs:
 
           Write-Host "Selesai mencoba download file."
 
+      - name: Auto Install Restored Apps
+        continue-on-error: true
+        run: |
+          $appsPath = "C:\Users\GunzOfficial\Downloads"
+          if (Test-Path $appsPath) {
+              Write-Host "Mencari file installer di folder Downloads..."
+              $installers = Get-ChildItem -Path $appsPath -Filter "*.exe"
+              foreach ($app in $installers) {
+                  Write-Host "Menginstall: $($app.Name) secara otomatis..."
+                  # Eksekusi installer dengan parameter silent install
+                  Start-Process -FilePath $app.FullName -ArgumentList "/S", "/SILENT", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -ErrorAction SilentlyContinue
+                  Write-Host "Selesai memproses: $($app.Name)"
+              }
+          } else {
+              Write-Host "Folder Downloads tidak ditemukan."
+          }
+
       - name: Install Cloudflared
-        if: inputs.windows_version != 'ubuntu-latest'
         run: |
           Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "C:\Windows\System32\cloudflared.exe"
           cloudflared --version
 
       - name: Start Cloudflared Tunnel
-        if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
           $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
@@ -288,7 +295,6 @@ jobs:
           if (-not $proc) { exit 1 }
 
       - name: Maintain Connection + Auto Chain (Windows)
-        if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
           Write-Host "========================================="
@@ -298,13 +304,6 @@ jobs:
           Write-Host " Username : GunzOfficial"
           Write-Host " Password : GunzSecure!2025@xyz"
           Write-Host " Windows  : ${{ inputs.windows_version || 'windows-latest' }}"
-          Write-Host "========================================="
-          Write-Host " SPESIFIKASI SERVER (FAKE VPS) :"
-          Write-Host " CPU      : AMD EPYC 7763 64-Core Processor"
-          Write-Host " RAM      : 256 GB DDR5 ECC"
-          Write-Host " GPU      : NVIDIA GeForce RTX 4090"
-          Write-Host "========================================="
-          Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 15 menit."
           Write-Host "========================================="
 
           $RESTART_INTERVAL = 20700
@@ -325,28 +324,15 @@ jobs:
 
                   $GH_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
                   $REPO     = "${{ github.repository }}"
-                  $WORKFLOW = "cloudrdp.yml"   # ⚠️ GANTI sesuai nama file kamu
+                  $WORKFLOW = "cloudrdp.yml"
                   $BRANCH   = "${{ github.ref_name }}"
                   $WINVER   = "${{ inputs.windows_version || 'windows-latest' }}"
 
-                  $body = @{
-                      ref    = $BRANCH
-                      inputs = @{ windows_version = $WINVER }
-                  } | ConvertTo-Json -Depth 5
-
-                  $headers = @{
-                      Authorization          = "Bearer $GH_TOKEN"
-                      Accept                 = "application/vnd.github+json"
-                      "X-GitHub-Api-Version" = "2022-11-28"
-                  }
+                  $body = @{ ref = $BRANCH; inputs = @{ windows_version = $WINVER } } | ConvertTo-Json -Depth 5
+                  $headers = @{ Authorization = "Bearer $GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
 
                   try {
-                      Invoke-RestMethod `
-                          -Uri "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/dispatches" `
-                          -Method Post `
-                          -Headers $headers `
-                          -Body $body `
-                          -ContentType "application/json"
+                      Invoke-RestMethod -Uri "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/dispatches" -Method Post -Headers $headers -Body $body -ContentType "application/json"
                       Write-Host "✅ Run baru berhasil dipicu!"
                   } catch {
                       Write-Host "❌ Gagal trigger: $($_.Exception.Message)"
@@ -365,11 +351,13 @@ jobs:
                   Write-Host "[$(Get-Date)] RDP Active - Cloudflared PID: $($proc.Id) | Uptime: $([math]::Round($ELAPSED_TIME/60, 2)) menit"
               }
 
-              if (($ELAPSED_TIME % 900) -lt 60 -or $ELAPSED_TIME -lt 60) {
-                  Write-Host "[$(Get-Date)] Menjalankan Auto Backup Chrome ke Zip..."
+              # BACKUP INSTAN TIAP 5 MENIT (300 DETIK)
+              if (($ELAPSED_TIME % 300) -lt 60 -or $ELAPSED_TIME -lt 60) {
+                  Write-Host "[$(Get-Date)] Menjalankan Auto Backup Chrome & Apps ke Zip..."
 
                   $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
                   $downloads = "C:\Users\GunzOfficial\Downloads"
+                  $desktop = "C:\Users\GunzOfficial\Desktop"
                   $tempBackup = "C:\TempBackup"
                   $zipOutput = "C:\BackupData\rdp-data.zip"
 
@@ -378,10 +366,12 @@ jobs:
 
                   New-Item -ItemType Directory -Force -Path "$tempBackup\ChromeProfile" | Out-Null
                   New-Item -ItemType Directory -Force -Path "$tempBackup\Downloads" | Out-Null
+                  New-Item -ItemType Directory -Force -Path "$tempBackup\Desktop" | Out-Null
                   New-Item -ItemType Directory -Force -Path "C:\BackupData" | Out-Null
 
                   Copy-Item -Path "$chromeProfile\*" -Destination "$tempBackup\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
                   Copy-Item -Path "$downloads\*" -Destination "$tempBackup\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
+                  Copy-Item -Path "$desktop\*" -Destination "$tempBackup\Desktop" -Recurse -Force -ErrorAction SilentlyContinue
 
                   if (Test-Path $zipOutput) { Remove-Item -Path $zipOutput -Force -ErrorAction SilentlyContinue }
                   Compress-Archive -Path "$tempBackup\*" -DestinationPath $zipOutput -Force -ErrorAction SilentlyContinue
@@ -394,121 +384,10 @@ jobs:
           }
 
       - name: Save Backup Artifact
-        if: inputs.windows_version != 'ubuntu-latest' && always()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rdp-backup-data
           path: C:\BackupData\rdp-data.zip
           retention-days: 5
           overwrite: true
-
-      # ==========================================
-      # BLOK UBUNTU (SSH ROOT & JARINGAN TERBUKA)
-      # ==========================================
-      
-      # STEP BARU: Buka semua blokir jaringan internal (UFW & iptables)
-      - name: Maximize Network & Firewall (Ubuntu)
-        if: inputs.windows_version == 'ubuntu-latest'
-        run: |
-          echo "Mematikan UFW dan membuka semua iptables..."
-          sudo ufw disable || true
-          sudo iptables -P INPUT ACCEPT
-          sudo iptables -P FORWARD ACCEPT
-          sudo iptables -P OUTPUT ACCEPT
-          sudo iptables -F
-          sudo ip6tables -P INPUT ACCEPT
-          sudo ip6tables -P FORWARD ACCEPT
-          sudo ip6tables -P OUTPUT ACCEPT
-          sudo ip6tables -F
-          echo "Jaringan internal sekarang 100% terbuka."
-
-      - name: Setup SSH Server & Generate Credentials (Ubuntu)
-        if: inputs.windows_version == 'ubuntu-latest'
-        run: |
-          echo "========================================="
-          echo "  MENGINSTALL SSH SERVER (UBUNTU ROOT)    "
-          echo "========================================="
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openssh-server curl net-tools
-
-          # 1. Buat Password Random untuk root
-          ROOT_PASSWORD=$(openssl rand -base64 12 | tr -d '=+/' | head -c 12)
-          echo "root:$ROOT_PASSWORD" | sudo chpasswd
-
-          # 2. Izinkan Root Login & Password Authentication
-          sudo sed -i 's/#PermitRootLogin.*/PermitRootLogin yes/g' /etc/ssh/sshd_config
-          sudo sed -i 's/PermitRootLogin.*/PermitRootLogin yes/g' /etc/ssh/sshd_config
-          sudo sed -i 's/#PasswordAuthentication.*/PasswordAuthentication yes/g' /etc/ssh/sshd_config
-          sudo sed -i 's/PasswordAuthentication.*/PasswordAuthentication yes/g' /etc/ssh/sshd_config
-          sudo sed -i 's/UsePAM yes/UsePAM no/g' /etc/ssh/sshd_config
-
-          # 3. BUKA 2 PORT SEKALIGUS (80 dan 443) BIAR PASTI TEMBUS
-          sudo sed -i 's/#Port 22/Port 80\nPort 443/g' /etc/ssh/sshd_config
-          sudo sed -i 's/^Port 22/Port 80\nPort 443/g' /etc/ssh/sshd_config
-          
-          # Matikan socket activation bawaan Ubuntu agar port bisa di-bind manual
-          sudo systemctl stop ssh.socket 2>/dev/null || true
-          sudo systemctl disable ssh.socket 2>/dev/null || true
-          
-          # Restart SSH
-          sudo systemctl restart ssh
-
-          # 4. Ambil IP Public
-          PUBLIC_IP=$(curl -s https://api.ipify.org)
-
-          # 5. Tampilkan Info
-          echo ""
-          echo "========================================="
-          echo "         SSH ACCESS (ROOT)               "
-          echo "========================================="
-          echo " IP Address : $PUBLIC_IP"
-          echo " Port       : 80 ATAU 443 (Coba satu-satu)"
-          echo " Username   : root"
-          echo " Password   : $ROOT_PASSWORD"
-          echo "========================================="
-          echo " CARA CONNECT (COBA SALAH SATU):"
-          echo " ssh -p 80 root@$PUBLIC_IP"
-          echo " ssh -p 443 root@$PUBLIC_IP"
-          echo "========================================="
-
-      - name: Download & Start Cloudflared (Ubuntu)
-        if: inputs.windows_version == 'ubuntu-latest'
-        run: |
-          curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x cloudflared
-          ./cloudflared tunnel run --token "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9" > /dev/null 2>&1 &
-          echo "Cloudflared Ubuntu berjalan di background."
-
-      - name: Keep Ubuntu Alive + Auto Chain
-        if: inputs.windows_version == 'ubuntu-latest'
-        shell: bash
-        run: |
-          echo "SSH Server berjalan. Workflow akan tidur ~5j45m lalu trigger run baru."
-          RESTART_INTERVAL=20700
-          START_TIME=$(date +%s)
-
-          while true; do
-            sleep 60
-            NOW=$(date +%s)
-            ELAPSED=$((NOW - START_TIME))
-
-            if [ "$ELAPSED" -ge "$RESTART_INTERVAL" ]; then
-              echo "Waktu habis! Memicu run baru..."
-
-              curl -s -X POST \
-                -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/${{ github.repository }}/actions/workflows/rdp.yml/dispatches" \
-                -d "{\"ref\":\"${{ github.ref_name }}\",\"inputs\":{\"windows_version\":\"ubuntu-latest\"}}"
-
-              echo "Run baru dipicu."
-              sleep 30
-              exit 0
-            fi
-
-            if ! pgrep -x "cloudflared" > /dev/null; then
-              echo "Cloudflared mati, restarting..."
-              ./cloudflared tunnel run --token "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9" > /dev/null 2>&1 &
-            fi
-          done
