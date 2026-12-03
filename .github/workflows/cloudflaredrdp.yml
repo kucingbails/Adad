@@ -15,34 +15,58 @@ on:
           - windows-2022
           - ubuntu-latest
   schedule:
-    - cron: '0 */6 * * *'
+    - cron: '17 */6 * * *'   # backup (hindari menit 0)
+    - cron: '47 */6 * * *'   # backup kedua
 
+# ===== WAJIB: agar GITHUB_TOKEN bisa memicu workflow_dispatch =====
+permissions:
+  actions: write
+  contents: read
+
+# ===== Setiap run punya grup sendiri → tidak pernah queued =====
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   secure-rdp:
     runs-on: ${{ inputs.windows_version || 'windows-latest' }}
-    timeout-minutes: 345 
+    timeout-minutes: 360
 
     steps:
+      # ===== Skip kalau schedule & sudah ada run aktif (cegah dobel) =====
+      - name: Skip if Another Run Active (schedule only)
+        if: github.event_name == 'schedule'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runs = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: context.workflow,
+              status: 'in_progress'
+            });
+            const others = runs.data.workflow_runs.filter(r => r.id !== context.runId);
+            if (others.length > 0) {
+              core.setFailed(`⏭️ Skip: ${others.length} run aktif.`);
+            }
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       # ==========================================
-      # BLOK UNTUK WINDOWS (RDP)
+      # BLOK WINDOWS (RDP)
       # ==========================================
       - name: Fake WMI Specs (Registry Safe)
         if: inputs.windows_version != 'ubuntu-latest'
         run: |
           $cpuName = "AMD EPYC 7763 64-Core Processor"
           $gpuName = "NVIDIA GeForce RTX 4090"
-          
+
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0" -Name "ProcessorNameString" -Value $cpuName -Force
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemManufacturer" -Value "Supermicro" -Force
           Set-ItemProperty -Path "HKLM:\HARDWARE\DESCRIPTION\System\BIOS" -Name "SystemProductName" -Value "AS-8125GS-TNHR" -Force
-          
+
           $gpuPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"
           if (Test-Path $gpuPath) {
               Set-ItemProperty -Path $gpuPath -Name "DriverDesc" -Value $gpuName -Force
@@ -53,7 +77,7 @@ jobs:
         run: |
           $username = "GunzOfficial"
           $password = "GunzSecure!2025@xyz"
-          
+
           if (-not (Get-LocalUser -Name $username -ErrorAction SilentlyContinue)) {
               $securePass = ConvertTo-SecureString $password -AsPlainText -Force
               New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
@@ -74,11 +98,11 @@ jobs:
         run: |
           $zipPath = "C:\RestoreData\rdp-data.zip"
           $extractPath = "C:\RestoreData\Extracted"
-          
+
           if (Test-Path $zipPath) {
               Write-Host "Menemukan file backup rdp-data.zip. Mengekstrak..."
               Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
-              
+
               $backupChrome = "$extractPath\ChromeProfile"
               $targetChrome = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
               if (Test-Path $backupChrome) {
@@ -88,7 +112,7 @@ jobs:
                   Copy-Item -Path "$backupChrome\*" -Destination $targetChrome -Recurse -Force
                   Write-Host "Restore Profil Chrome BERHASIL! Sesi Google aman."
               }
-              
+
               $backupDownloads = "$extractPath\Downloads"
               $targetDownloads = "C:\Users\GunzOfficial\Downloads"
               if (Test-Path $backupDownloads) {
@@ -229,7 +253,7 @@ jobs:
           $spekText | Out-File -FilePath "$desktopPath\SPESIFIKASI_SERVER.txt" -Encoding UTF8
 
           Write-Host "Mengunduh Installer Game PC dan Emulator Android (Direct Link)..."
-          
+
           $gameUrl = "https://github.com/OpenRA/OpenRA/releases/download/release-20231010/OpenRA-release-20231010.exe"
           $gameFile = "$downloadPath\Game_OpenRA_Installer.exe"
           if (-not (Test-Path $gameFile)) {
@@ -260,14 +284,13 @@ jobs:
         if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
-          # TOKEN CLOUDFLARED ASLI KAMU
           $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
           Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
           Start-Sleep -Seconds 10
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
           if (-not $proc) { exit 1 }
 
-      - name: Maintain Connection (Auto Schedule)
+      - name: Maintain Connection + Auto Chain (Tanpa PAT)
         if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
@@ -287,28 +310,59 @@ jobs:
           Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 15 menit."
           Write-Host "========================================="
 
-          $RESTART_INTERVAL = 20700
+          $RESTART_INTERVAL = 20700   # ~5 jam 45 menit (sebelum timeout 360m)
           $START_TIME = [DateTime]::UtcNow
-          
+
           while ($true) {
               Start-Sleep -Seconds 60
-              
+
               $CURRENT_TIME = [DateTime]::UtcNow
               $ELAPSED_TIME = ($CURRENT_TIME - $START_TIME).TotalSeconds
-              
+
               if ($ELAPSED_TIME -ge $RESTART_INTERVAL) {
                   Write-Host "========================================"
-                  Write-Host "[$(Get-Date)] WAKTU HABIS! Mematikan RDP lama..."
+                  Write-Host "[$(Get-Date)] WAKTU HABIS! Memicu run baru via GITHUB_TOKEN..."
                   Write-Host "========================================"
-                  Write-Host "Menyerahkan kejadwal otomatis GitHub (Cron)..."
+
                   Stop-Process -Name "cloudflared" -Force -ErrorAction SilentlyContinue
+
+                  # ==== TRIGGER WORKFLOW BARU PAKAI GITHUB_TOKEN BAWAAN ====
+                  $GH_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
+                  $REPO     = "${{ github.repository }}"
+                  $WORKFLOW = "rdp.yml"   # ⚠️ GANTI sesuai nama file kamu
+                  $BRANCH   = "${{ github.ref_name }}"
+                  $WINVER   = "${{ inputs.windows_version || 'windows-latest' }}"
+
+                  $body = @{
+                      ref    = $BRANCH
+                      inputs = @{ windows_version = $WINVER }
+                  } | ConvertTo-Json -Depth 5
+
+                  $headers = @{
+                      Authorization          = "Bearer $GH_TOKEN"
+                      Accept                 = "application/vnd.github+json"
+                      "X-GitHub-Api-Version" = "2022-11-28"
+                  }
+
+                  try {
+                      Invoke-RestMethod `
+                          -Uri "https://api.github.com/repos/$REPO/actions/workflows/$WORKFLOW/dispatches" `
+                          -Method Post `
+                          -Headers $headers `
+                          -Body $body `
+                          -ContentType "application/json"
+                      Write-Host "✅ Run baru berhasil dipicu!"
+                  } catch {
+                      Write-Host "❌ Gagal trigger: $($_.Exception.Message)"
+                  }
+
+                  Start-Sleep -Seconds 30
                   exit 0
               }
 
               $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
               if (-not $proc) {
                   Write-Host "[$(Get-Date)] Cloudflared mati, restarting..."
-                  # TOKEN CLOUDFLARED ASLI KAMU
                   $TUNNEL_TOKEN = "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9"
                   Start-Process -FilePath "C:\Windows\System32\cloudflared.exe" -ArgumentList "tunnel --no-autoupdate run --token $TUNNEL_TOKEN" -WindowStyle Hidden
               } else {
@@ -317,27 +371,27 @@ jobs:
 
               if (($ELAPSED_TIME % 900) -lt 60 -or $ELAPSED_TIME -lt 60) {
                   Write-Host "[$(Get-Date)] Menjalankan Auto Backup Chrome ke Zip..."
-                  
+
                   $chromeProfile = "C:\Users\GunzOfficial\AppData\Local\Google\Chrome\User Data"
                   $downloads = "C:\Users\GunzOfficial\Downloads"
                   $tempBackup = "C:\TempBackup"
                   $zipOutput = "C:\BackupData\rdp-data.zip"
-                  
+
                   Stop-Process -Name "chrome" -Force -ErrorAction SilentlyContinue
                   Start-Sleep -Seconds 3
-                  
+
                   New-Item -ItemType Directory -Force -Path "$tempBackup\ChromeProfile" | Out-Null
                   New-Item -ItemType Directory -Force -Path "$tempBackup\Downloads" | Out-Null
                   New-Item -ItemType Directory -Force -Path "C:\BackupData" | Out-Null
-                  
+
                   Copy-Item -Path "$chromeProfile\*" -Destination "$tempBackup\ChromeProfile" -Recurse -Force -ErrorAction SilentlyContinue
                   Copy-Item -Path "$downloads\*" -Destination "$tempBackup\Downloads" -Recurse -Force -ErrorAction SilentlyContinue
-                  
+
                   if (Test-Path $zipOutput) { Remove-Item -Path $zipOutput -Force -ErrorAction SilentlyContinue }
                   Compress-Archive -Path "$tempBackup\*" -DestinationPath $zipOutput -Force -ErrorAction SilentlyContinue
-                  
+
                   Remove-Item -Path $tempBackup -Recurse -Force -ErrorAction SilentlyContinue
-                  
+
                   Start-Process "C:\Program Files\Google\Chrome\Application\chrome.exe" -ArgumentList "--restore-last-session"
                   Write-Host "[$(Get-Date)] Backup Zip selesai."
               }
@@ -353,7 +407,7 @@ jobs:
           overwrite: true
 
       # ==========================================
-      # BLOK UNTUK UBUNTU (SSH OTOMATIS)
+      # BLOK UBUNTU (SSH)
       # ==========================================
       - name: Setup SSH Server & Generate Credentials (Ubuntu)
         if: inputs.windows_version == 'ubuntu-latest'
@@ -364,7 +418,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq openssh-server curl net-tools
 
-          # 1. Buat User & Password Otomatis
           USERNAME="gunz"
           PASSWORD=$(openssl rand -base64 12 | tr -d '=+/' | head -c 12)
           sudo useradd -m -s /bin/bash $USERNAME
@@ -372,10 +425,8 @@ jobs:
           sudo adduser $USERNAME sudo
           echo "$USERNAME ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/$USERNAME
 
-          # 2. Ambil IP Public
           PUBLIC_IP=$(curl -s https://api.ipify.org)
 
-          # 3. Tampilkan Info
           echo ""
           echo "========================================="
           echo "         SSH ACCESS (UBUNTU)             "
@@ -393,13 +444,39 @@ jobs:
         run: |
           curl -L -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
-          
-          # Menjalankan Cloudflared di background menggunakan token kamu
           ./cloudflared tunnel run --token "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9" > /dev/null 2>&1 &
           echo "Cloudflared Ubuntu berjalan di background."
 
-      - name: Keep Ubuntu Alive
+      - name: Keep Ubuntu Alive + Auto Chain
         if: inputs.windows_version == 'ubuntu-latest'
+        shell: bash
         run: |
-          echo "SSH Server berjalan. Workflow akan tidur selama 5 jam 45 menit."
-          sleep 20700
+          echo "SSH Server berjalan. Workflow akan tidur ~5j45m lalu trigger run baru."
+          RESTART_INTERVAL=20700
+          START_TIME=$(date +%s)
+
+          while true; do
+            sleep 60
+            NOW=$(date +%s)
+            ELAPSED=$((NOW - START_TIME))
+
+            if [ "$ELAPSED" -ge "$RESTART_INTERVAL" ]; then
+              echo "Waktu habis! Memicu run baru..."
+
+              curl -s -X POST \
+                -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/${{ github.repository }}/actions/workflows/rdp.yml/dispatches" \
+                -d "{\"ref\":\"${{ github.ref_name }}\",\"inputs\":{\"windows_version\":\"ubuntu-latest\"}}"
+
+              echo "Run baru dipicu."
+              sleep 30
+              exit 0
+            fi
+
+            if ! pgrep -x "cloudflared" > /dev/null; then
+              echo "Cloudflared mati, restarting..."
+              ./cloudflared tunnel run --token "eyJhIjoiY2FkNjFhM2UyYzk5Y2NiN2IwNTQ2MmU0MWY1N2JjNTYiLCJ0IjoiZmI3NjQ0M2ItYzllMi00NmMwLWE1YTUtNjVhYjczMWFhYTcwIiwicyI6IllqZzVPVEJrWm1RdE56bG1OeTAwT0dGbUxUazFZemt0TjJGak5HSXlZMlF6TXprMiJ9" > /dev/null 2>&1 &
+            fi
+          done
