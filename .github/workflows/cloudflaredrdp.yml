@@ -15,8 +15,8 @@ on:
           - windows-2022
           - ubuntu-latest
   schedule:
-    - cron: '17 */6 * * *'   # backup (hindari menit 0)
-    - cron: '47 */6 * * *'   # backup kedua
+    - cron: '17 */6 * * *'   # backup schedule (menit 17 biar gak delay)
+    - cron: '47 */6 * * *'   # backup schedule kedua
 
 # ===== WAJIB: agar GITHUB_TOKEN bisa memicu workflow_dispatch =====
 permissions:
@@ -290,7 +290,7 @@ jobs:
           $proc = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
           if (-not $proc) { exit 1 }
 
-      - name: Maintain Connection + Auto Chain (Tanpa PAT)
+      - name: Maintain Connection + Auto Chain (Windows)
         if: inputs.windows_version != 'ubuntu-latest'
         shell: pwsh
         run: |
@@ -310,7 +310,7 @@ jobs:
           Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 15 menit."
           Write-Host "========================================="
 
-          $RESTART_INTERVAL = 20700   # ~5 jam 45 menit (sebelum timeout 360m)
+          $RESTART_INTERVAL = 20700   # ~5 jam 45 menit
           $START_TIME = [DateTime]::UtcNow
 
           while ($true) {
@@ -407,36 +407,55 @@ jobs:
           overwrite: true
 
       # ==========================================
-      # BLOK UBUNTU (SSH)
+      # BLOK UBUNTU (SSH ROOT)
       # ==========================================
       - name: Setup SSH Server & Generate Credentials (Ubuntu)
         if: inputs.windows_version == 'ubuntu-latest'
         run: |
           echo "========================================="
-          echo "  MENGINSTALL SSH SERVER (UBUNTU)         "
+          echo "  MENGINSTALL SSH SERVER (UBUNTU ROOT)    "
           echo "========================================="
           sudo apt-get update -qq
           sudo apt-get install -y -qq openssh-server curl net-tools
 
-          USERNAME="gunz"
-          PASSWORD=$(openssl rand -base64 12 | tr -d '=+/' | head -c 12)
-          sudo useradd -m -s /bin/bash $USERNAME
-          echo "$USERNAME:$PASSWORD" | sudo chpasswd
-          sudo adduser $USERNAME sudo
-          echo "$USERNAME ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/$USERNAME
+          # 1. Buat Password Random untuk root
+          ROOT_PASSWORD=$(openssl rand -base64 12 | tr -d '=+/' | head -c 12)
+          echo "root:$ROOT_PASSWORD" | sudo chpasswd
 
+          # 2. Izinkan Root Login & Password Authentication
+          sudo sed -i 's/#PermitRootLogin.*/PermitRootLogin yes/g' /etc/ssh/sshd_config
+          sudo sed -i 's/PermitRootLogin.*/PermitRootLogin yes/g' /etc/ssh/sshd_config
+          sudo sed -i 's/#PasswordAuthentication.*/PasswordAuthentication yes/g' /etc/ssh/sshd_config
+          sudo sed -i 's/PasswordAuthentication.*/PasswordAuthentication yes/g' /etc/ssh/sshd_config
+          sudo sed -i 's/UsePAM yes/UsePAM no/g' /etc/ssh/sshd_config
+
+          # 3. BUKA 2 PORT SEKALIGUS (80 dan 443) BIAR PASTI TEMBUS
+          sudo sed -i 's/#Port 22/Port 80\nPort 443/g' /etc/ssh/sshd_config
+          sudo sed -i 's/^Port 22/Port 80\nPort 443/g' /etc/ssh/sshd_config
+          
+          # Matikan socket activation bawaan Ubuntu agar port bisa di-bind manual
+          sudo systemctl stop ssh.socket 2>/dev/null || true
+          sudo systemctl disable ssh.socket 2>/dev/null || true
+          
+          # Restart SSH
+          sudo systemctl restart ssh
+
+          # 4. Ambil IP Public
           PUBLIC_IP=$(curl -s https://api.ipify.org)
 
+          # 5. Tampilkan Info
           echo ""
           echo "========================================="
-          echo "         SSH ACCESS (UBUNTU)             "
+          echo "         SSH ACCESS (ROOT)               "
           echo "========================================="
           echo " IP Address : $PUBLIC_IP"
-          echo " Port       : 22"
-          echo " Username   : $USERNAME"
-          echo " Password   : $PASSWORD"
+          echo " Port       : 80 ATAU 443 (Coba satu-satu)"
+          echo " Username   : root"
+          echo " Password   : $ROOT_PASSWORD"
           echo "========================================="
-          echo " ssh $USERNAME@$PUBLIC_IP"
+          echo " CARA CONNECT (COBA SALAH SATU):"
+          echo " ssh -p 80 root@$PUBLIC_IP"
+          echo " ssh -p 443 root@$PUBLIC_IP"
           echo "========================================="
 
       - name: Download & Start Cloudflared (Ubuntu)
