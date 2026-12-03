@@ -164,15 +164,24 @@ jobs:
 
       - name: Copy Wallpaper and Set Policies
         run: |
-          $imageFile = Get-ChildItem -Path "." -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
-          if (-not $imageFile) { exit 0 }
+          # Mencari gambar di seluruh folder repo
+          $imageFile = Get-ChildItem -Path "." -Recurse -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg|png)$' } | Select-Object -First 1
+          
+          if (-not $imageFile) { 
+              Write-Host "❌ GAMBAR WALLPAPER TIDAK DITEMUKAN DI REPO!" 
+              exit 0 
+          }
+          
+          Write-Host "✅ Menemukan gambar: $($imageFile.FullName)"
           $destinationPath = "C:\Windows\Web\Wallpaper\gunz-wallpaper.jpg"
           Copy-Item -Path $imageFile.FullName -Destination $destinationPath -Force
+          
           $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
           if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
           Set-ItemProperty -Path $regPath -Name "Wallpaper" -Value $destinationPath -Force
           Set-ItemProperty -Path $regPath -Name "WallpaperStyle" -Value "10" -Force
           Set-ItemProperty -Path $regPath -Name "TileWallpaper" -Value "0" -Force
+          
           $defaultHive = "C:\Users\Default\NTUSER.DAT"
           if (Test-Path $defaultHive) {
               reg load "HKU\DefaultProfile" $defaultHive
@@ -181,6 +190,7 @@ jobs:
               reg add "HKU\DefaultProfile\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f
               reg unload "HKU\DefaultProfile"
           }
+          Write-Host "✅ Wallpaper berhasil di-set."
 
       - name: Setup Scheduled Task for Wallpaper & Startup
         run: |
@@ -198,10 +208,12 @@ jobs:
           $trigger = New-ScheduledTaskTrigger -AtLogOn -User "GunzOfficial"
           $principal = New-ScheduledTaskPrincipal -UserId "GunzOfficial" -LogonType Interactive -RunLevel Highest
           Register-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -TaskName "GunzWallpaperTask" -Force
+          
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "1" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultUsername" -Value "GunzOfficial" -Force
           Set-ItemProperty -Path $regWinlogon -Name "DefaultPassword" -Value "GunzSecure!2025@xyz" -Force
+          
           $chromePath = "C:\Program Files\Google\Chrome\Application\chrome.exe"
           if (Test-Path $chromePath) {
               $actionChrome = New-ScheduledTaskAction -Execute $chromePath -Argument "--restore-last-session"
@@ -216,68 +228,50 @@ jobs:
           $regWinlogon = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
           Set-ItemProperty -Path $regWinlogon -Name "AutoAdminLogon" -Value "0" -Force
 
-      - name: Auto Download Installer Game & APK + Detail Spek
+      - name: Auto Download & Install Apps (Silent)
         continue-on-error: true
         run: |
-          $desktopPath = "C:\Users\GunzOfficial\Desktop"
           $downloadPath = "C:\Users\GunzOfficial\Downloads"
-          New-Item -ItemType Directory -Force -Path $desktopPath | Out-Null
           New-Item -ItemType Directory -Force -Path $downloadPath | Out-Null
 
-          $spekText = @(
-              "=========================================",
-              "    DETAIL SPESIFIKASI SERVER (VPS)",
-              "=========================================",
-              "CPU Model    : AMD EPYC 7763 64-Core Processor",
-              "CPU Speed    : 3.5 GHz (Turbo: 3.7 GHz)",
-              "CPU Cores    : 64 Core / 128 Threads",
-              "RAM          : 256 GB DDR5 ECC",
-              "Storage      : 4 TB NVMe SSD (RAID 10)",
-              "GPU          : NVIDIA GeForce RTX 4090 (24GB VRAM)",
-              "Network      : 100 Gbps",
-              "VPS Type     : Dedicated Server",
-              "Location     : AWS Global (Multiple Regions)",
-              "========================================="
-          )
-          $spekText | Out-File -FilePath "$desktopPath\SPESIFIKASI_SERVER.txt" -Encoding UTF8
+          Write-Host "Mengunduh dan menginstall aplikasi secara otomatis..."
 
-          Write-Host "Mengunduh Installer Game PC dan Emulator Android (Direct Link)..."
-
+          # 1. Download & Install OpenRA
           $gameUrl = "https://github.com/OpenRA/OpenRA/releases/download/release-20231010/OpenRA-release-20231010.exe"
           $gameFile = "$downloadPath\Game_OpenRA_Installer.exe"
           if (-not (Test-Path $gameFile)) {
-              try { Invoke-WebRequest -Uri $gameUrl -OutFile $gameFile -ErrorAction Stop } catch { Write-Host "Gagal download Game" }
+              try { 
+                  Invoke-WebRequest -Uri $gameUrl -OutFile $gameFile -ErrorAction Stop 
+                  Write-Host "Menginstall OpenRA..."
+                  Start-Process -FilePath $gameFile -ArgumentList "/S", "/SILENT", "/VERYSILENT", "/NORESTART" -Wait -ErrorAction SilentlyContinue
+              } catch { Write-Host "Gagal download/install OpenRA" }
           }
 
+          # 2. Download Scrcpy (Zip, ekstrak langsung)
           $emuUrl = "https://github.com/Genymobile/scrcpy/releases/download/v2.4/scrcpy-win64-v2.4.zip"
           $emuFile = "$downloadPath\Emulator_Scrcpy.zip"
           if (-not (Test-Path $emuFile)) {
-              try { Invoke-WebRequest -Uri $emuUrl -OutFile $emuFile -ErrorAction Stop } catch { Write-Host "Gagal download Emulator" }
+              try { 
+                  Invoke-WebRequest -Uri $emuUrl -OutFile $emuFile -ErrorAction Stop 
+                  Write-Host "Mengekstrak Scrcpy..."
+                  Expand-Archive -Path $emuFile -DestinationPath "$downloadPath\Scrcpy" -Force
+              } catch { Write-Host "Gagal download Scrcpy" }
           }
+          
+          Write-Host "Proses download & install selesai."
 
-          $apkUrl = "https://github.com/microsoft/mobile-game-samples/raw/main/com.unity.mobilegamesamples.2dgame.apk"
-          $apkFile = "$downloadPath\Mobile_Game_Sample.apk"
-          if (-not (Test-Path $apkFile)) {
-              try { Invoke-WebRequest -Uri $apkUrl -OutFile $apkFile -ErrorAction Stop } catch { Write-Host "Gagal download APK" }
-          }
-
-          Write-Host "Selesai mencoba download file."
-
-      - name: Auto Install Restored Apps
+      - name: Auto Install Restored Apps (From Backup)
         continue-on-error: true
         run: |
+          # Ini bakal nginstall ulang aplikasi .exe yang ada di folder Downloads (hasil restore backup)
           $appsPath = "C:\Users\GunzOfficial\Downloads"
           if (Test-Path $appsPath) {
-              Write-Host "Mencari file installer di folder Downloads..."
+              Write-Host "Mencari file installer sisa backup di folder Downloads..."
               $installers = Get-ChildItem -Path $appsPath -Filter "*.exe"
               foreach ($app in $installers) {
-                  Write-Host "Menginstall: $($app.Name) secara otomatis..."
-                  # Eksekusi installer dengan parameter silent install
+                  Write-Host "Menginstall ulang: $($app.Name) secara otomatis..."
                   Start-Process -FilePath $app.FullName -ArgumentList "/S", "/SILENT", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -ErrorAction SilentlyContinue
-                  Write-Host "Selesai memproses: $($app.Name)"
               }
-          } else {
-              Write-Host "Folder Downloads tidak ditemukan."
           }
 
       - name: Install Cloudflared
@@ -374,7 +368,7 @@ jobs:
                   Copy-Item -Path "$desktop\*" -Destination "$tempBackup\Desktop" -Recurse -Force -ErrorAction SilentlyContinue
 
                   if (Test-Path $zipOutput) { Remove-Item -Path $zipOutput -Force -ErrorAction SilentlyContinue }
-                  Compress-Archive -Path "$tempBackup\*" -DestinationPath $zipOutput -Force -ErrorAction SilentlyContinue
+                  Compress-Archive -Path "$tempBackup\*" -Destination $zipOutput -Force -ErrorAction SilentlyContinue
 
                   Remove-Item -Path $tempBackup -Recurse -Force -ErrorAction SilentlyContinue
 
