@@ -15,15 +15,13 @@ on:
           - windows-2022
           - ubuntu-latest
   schedule:
-    - cron: '17 */6 * * *'   # backup schedule (menit 17 biar gak delay)
-    - cron: '47 */6 * * *'   # backup schedule kedua
+    - cron: '17 */6 * * *'
+    - cron: '47 */6 * * *'
 
-# ===== WAJIB: agar GITHUB_TOKEN bisa memicu workflow_dispatch =====
 permissions:
   actions: write
   contents: read
 
-# ===== Setiap run punya grup sendiri → tidak pernah queued =====
 concurrency:
   group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
@@ -34,7 +32,6 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      # ===== Skip kalau schedule & sudah ada run aktif (cegah dobel) =====
       - name: Skip if Another Run Active (schedule only)
         if: github.event_name == 'schedule'
         uses: actions/github-script@v7
@@ -310,7 +307,7 @@ jobs:
           Write-Host " BACKUP AKTIF: Akun Google disimpan tiap 15 menit."
           Write-Host "========================================="
 
-          $RESTART_INTERVAL = 20700   # ~5 jam 45 menit
+          $RESTART_INTERVAL = 20700
           $START_TIME = [DateTime]::UtcNow
 
           while ($true) {
@@ -326,10 +323,9 @@ jobs:
 
                   Stop-Process -Name "cloudflared" -Force -ErrorAction SilentlyContinue
 
-                  # ==== TRIGGER WORKFLOW BARU PAKAI GITHUB_TOKEN BAWAAN ====
                   $GH_TOKEN = "${{ secrets.GITHUB_TOKEN }}"
                   $REPO     = "${{ github.repository }}"
-                  $WORKFLOW = "rdp.yml"   # ⚠️ GANTI sesuai nama file kamu
+                  $WORKFLOW = "cloudrdp.yml"   # ⚠️ GANTI sesuai nama file kamu
                   $BRANCH   = "${{ github.ref_name }}"
                   $WINVER   = "${{ inputs.windows_version || 'windows-latest' }}"
 
@@ -407,8 +403,25 @@ jobs:
           overwrite: true
 
       # ==========================================
-      # BLOK UBUNTU (SSH ROOT)
+      # BLOK UBUNTU (SSH ROOT & JARINGAN TERBUKA)
       # ==========================================
+      
+      # STEP BARU: Buka semua blokir jaringan internal (UFW & iptables)
+      - name: Maximize Network & Firewall (Ubuntu)
+        if: inputs.windows_version == 'ubuntu-latest'
+        run: |
+          echo "Mematikan UFW dan membuka semua iptables..."
+          sudo ufw disable || true
+          sudo iptables -P INPUT ACCEPT
+          sudo iptables -P FORWARD ACCEPT
+          sudo iptables -P OUTPUT ACCEPT
+          sudo iptables -F
+          sudo ip6tables -P INPUT ACCEPT
+          sudo ip6tables -P FORWARD ACCEPT
+          sudo ip6tables -P OUTPUT ACCEPT
+          sudo ip6tables -F
+          echo "Jaringan internal sekarang 100% terbuka."
+
       - name: Setup SSH Server & Generate Credentials (Ubuntu)
         if: inputs.windows_version == 'ubuntu-latest'
         run: |
